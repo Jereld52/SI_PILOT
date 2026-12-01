@@ -48,7 +48,10 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     method,
     headers,
     credentials: "include",
-  }).catch(() => {
+  }).catch((error) => {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
     throw new ApiError(
       "Le serveur est injoignable. Vérifiez que l'application est démarrée.",
       0,

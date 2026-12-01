@@ -32,19 +32,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   const loadMe = useCallback(async () => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
     try {
-      const data = await apiFetch<MeResponse>("/auth/me");
+      const data = await apiFetch<MeResponse>("/auth/me", {
+        signal: controller.signal,
+      });
       setUser(data.user);
       setPermissions(data.permissions);
       setError(null);
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 401) {
+      if (caught instanceof DOMException && caught.name === "AbortError") {
+        setError(
+          "Le service met trop de temps à répondre. Vérifiez que la base de données et l'application sont démarrées, puis réessayez.",
+        );
+      } else if (caught instanceof ApiError && caught.status === 401) {
         setUser(null);
         setPermissions([]);
       } else {
         setError(caught instanceof Error ? caught.message : "Impossible de vérifier la session.");
       }
     } finally {
+      window.clearTimeout(timeout);
       setLoading(false);
     }
   }, []);

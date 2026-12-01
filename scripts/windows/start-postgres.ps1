@@ -22,8 +22,10 @@ if ($LASTEXITCODE -eq 0) {
     exit 0
 }
 
-& $PgCtl -D $PgData -l $PgLog -o "-p $Port -c listen_addresses=127.0.0.1" start
-if ($LASTEXITCODE -ne 0) {
+# Démarrage dans une console séparée : un Ctrl+C sur l'application n'arrête plus la base.
+$argumentLine = "-D `"$PgData`" -l `"$PgLog`" -o `"-p $Port -c listen_addresses=127.0.0.1`" start"
+$process = Start-Process -FilePath $PgCtl -ArgumentList $argumentLine -WindowStyle Hidden -Wait -PassThru
+if ($process.ExitCode -ne 0) {
     throw "Échec du démarrage de PostgreSQL. Consultez $PgLog."
 }
 Write-Host "PostgreSQL démarré sur 127.0.0.1:$Port."
