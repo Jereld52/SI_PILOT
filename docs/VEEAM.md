@@ -18,15 +18,18 @@ Le service API REST doit être démarré sur le serveur VBR. Vérifier égalemen
 TLS présenté par Veeam est valide, ou désactiver la vérification dans SI PILOT si l'installation
 utilise un certificat interne.
 
+> **Important** : le port 9419 répond uniquement en **HTTPS**. Une URL saisie en `http://`
+> aboutit à un délai dépassé, car le serveur attend une négociation TLS.
+
 ## 2. Configuration dans SI PILOT
 
 **Administration → Données & intégrations → Connexion Veeam**
 
-- **URL de l'API REST** : `https://serveur-veeam:9419`, sans `/api` à la fin.
+- **URL de l'API REST** : `https://serveur-veeam:9419`, sans `/api` à la fin. Si le schéma est
+  omis, `https://` est ajouté automatiquement.
 - **Identifiant** et **mot de passe** du compte de service.
-- **Version de l'API** :
-  - `1.2-rev1` pour VBR 12.0 ;
-  - `1.3-rev1` pour VBR 12.1 et 12.3.
+- **Version de l'API** : la valeur exacte dépend du serveur VBR. En cas de refus, le message
+  indique les versions acceptées. Valeurs courantes : `1.2-rev0`, `1.2-rev1`, `1.3-rev1`.
 - **Vérifier le certificat TLS** : à désactiver uniquement pour un certificat auto-signé maîtrisé.
 - **Délai maximal** : 30 secondes par défaut.
 
@@ -93,9 +96,11 @@ Exemples de questions :
 
 | Symptôme | Cause probable | Action |
 |---|---|---|
-| `Connexion Veeam impossible` | API REST arrêtée, port fermé ou URL erronée | Vérifier le service VBR et le port 9419 |
-| `Authentification Veeam refusée (401)` | Identifiant ou mot de passe incorrect | Recréer ou corriger le compte de service |
-| `Veeam a répondu 400` sur les jobs | Version d'API incompatible | Essayer `1.3-rev1` ou `1.2-rev1` |
+| `Délai dépassé après 30 s` | URL en `http://`, pare-feu ou service arrêté | Utiliser `https://serveur:9419`, vérifier le port et le service VBR REST |
+| `Connexion refusée` | Port fermé, nom d'hôte erroné | Vérifier DNS, pare-feu et port 9419 |
+| `Connexion Veeam impossible` | API REST arrêtée ou URL erronée | Vérifier le service VBR et l'URL |
+| `Identifiant ou mot de passe Veeam refusé (401)` | Identifiant ou mot de passe incorrect | Recréer ou corriger le compte de service |
+| `Version d'API Veeam non prise en charge` | Version incompatible avec le serveur | Choisir une version indiquée dans le message |
 | Dépôts absents + note | Compte Viewer sans accès aux dépôts | Utiliser un compte disposant du droit de lecture des dépôts |
 | Erreur de certificat TLS | Certificat auto-signé | Désactiver la vérification TLS ou installer l'autorité interne |
 

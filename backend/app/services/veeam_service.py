@@ -76,11 +76,41 @@ def _set_value(
     setting.is_secret = is_secret
 
 
+def _normalize_base_url(value: str) -> str:
+    url = (value or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if not url.lower().startswith(("http://", "https://")):
+        url = f"https://{url}"
+    return url
+
+
+def _connection_error(config: VeeamConfig, exc: httpx.HTTPError) -> ValidationAppError:
+    url = config.base_url
+    if isinstance(exc, httpx.TimeoutException):
+        return ValidationAppError(
+            f"Délai dépassé après {config.timeout_seconds} s vers {url}. "
+            "Vérifiez que l'URL commence par https://, que le port 9419 est joignable "
+            "et que le service REST de Veeam Backup & Replication est démarré."
+        )
+    if isinstance(exc, httpx.ConnectError):
+        detail = str(exc)
+        if "certificate" in detail.lower() or "CERTIFICATE_VERIFY_FAILED" in detail:
+            return ValidationAppError(
+                f"Le certificat TLS de {url} n'est pas reconnu. "
+                "Installez le certificat de l'autorité interne ou désactivez la vérification TLS."
+            )
+        return ValidationAppError(
+            f"Connexion refusée vers {url}. Vérifiez l'adresse, le port et le pare-feu."
+        )
+    return ValidationAppError(f"Connexion Veeam impossible vers {url} : {exc}")
+
+
 def get_config(db: Session) -> VeeamConfig:
     encrypted = str(_value(db, "veeam.password_encrypted", "") or "")
     return VeeamConfig(
         enabled=bool(_value(db, "veeam.enabled", False)),
-        base_url=str(_value(db, "veeam.base_url", "") or "").rstrip("/"),
+        base_url=_normalize_base_url(str(_value(db, "veeam.base_url", "") or "")),
         username=str(_value(db, "veeam.username", "") or ""),
         password=(decrypt_secret(encrypted) or "") if encrypted else "",
         api_version=str(_value(db, "veeam.api_version", "1.2-rev1") or "1.2-rev1"),
@@ -111,7 +141,8 @@ def update_settings(
     request: Request | None = None,
 ) -> VeeamConfigRead:
     existing_password = str(_value(db, "veeam.password_encrypted", "") or "")
-    if payload.enabled and not payload.base_url.strip():
+    base_url = _normalize_base_url(payload.base_url)
+    if payload.enabled and not base_url:
         raise ValidationAppError("Renseignez l'URL de l'API Veeam pour l'activer.")
     if payload.enabled and not payload.username.strip():
         raise ValidationAppError("Renseignez l'identifiant du compte de service Veeam.")
@@ -119,7 +150,7 @@ def update_settings(
         raise ValidationAppError("Renseignez le mot de passe du compte de service Veeam.")
     before = get_settings(db).model_dump()
     _set_value(db, "veeam.enabled", payload.enabled)
-    _set_value(db, "veeam.base_url", payload.base_url.strip().rstrip("/"))
+    _set_value(db, "veeam.base_url", base_url)
     _set_value(db, "veeam.username", payload.username.strip())
     _set_value(db, "veeam.api_version", payload.api_version.strip() or "1.2-rev1")
     _set_value(db, "veeam.verify_tls", payload.verify_tls)
@@ -144,7 +175,7 @@ def update_settings(
         entity_label="Configuration Veeam",
         before=before,
         after={
-            "base_url": payload.base_url.strip(),
+            "base_url": base_url,
             "enabled": payload.enabled,
             "verify_tls": payload.verify_tls,
             "password_changed": bool(payload.password),
@@ -192,7 +223,16 @@ def _token(config: VeeamConfig) -> str:
                 },
             )
     except httpx.HTTPError as exc:
-        raise ValidationAppError(f"Connexion Veeam impossible : {exc}") from exc
+        raise _connection_error(config, exc) from exc
+    if response.status_code == 400 and "RESTAPI version" in response.text:
+        raise ValidationAppError(
+            "Version d'API Veeam non prise en charge par le serveur. "
+            f"Réponse : {response.text[:300].strip()}"
+        )
+    if response.status_code == 401:
+        raise ValidationAppError(
+            "Identifiant ou mot de passe Veeam refusé (401). Vérifiez le compte de service."
+        )
     if response.status_code >= 400:
         raise ValidationAppError(
             f"Authentification Veeam refusée ({response.status_code}) : "
@@ -233,7 +273,11 @@ def _request(
                 headers["Authorization"] = f"Bearer {token}"
                 response = client.get(f"{config.base_url}{path}", params=params, headers=headers)
     except httpx.HTTPError as exc:
-        raise ValidationAppError(f"Connexion Veeam impossible : {exc}") from exc
+        raise _connection_error(config, exc) from exc
+    if response.status_code == 401:
+        raise ValidationAppError(
+            "Veeam a refusé l'authentification (401). Vérifiez le compte de service et la version d'API."
+        )
     if response.status_code >= 400:
         raise ValidationAppError(
             f"Veeam a répondu {response.status_code} sur {path} : {response.text[:300].strip()}"
@@ -286,16 +330,24 @@ def _duration(start: Any, end: Any) -> int | None:
     return None
 
 
+def _text(value: Any) -> str:
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if text.lower() in {"none", "null"}:
+        return ""
+    return text
+
+
 def _session_result(raw: dict[str, Any]) -> tuple[str, str | None]:
     result = raw.get("result")
     if isinstance(result, dict):
         value = result.get("result") or result.get("status") or ""
         message = result.get("message")
-        return str(value), str(message) if message else None
+        return _text(value), _text(message) or None
     if result:
-        return str(result), None
-    state = raw.get("state")
-    return str(state or ""), None
+        return _text(result), None
+    return _text(raw.get("state")), None
 
 
 def _job_read(raw: dict[str, Any]) -> VeeamJobRead:
@@ -317,7 +369,7 @@ def _session_read(raw: dict[str, Any], job_names: dict[str, str]) -> VeeamSessio
         job_id=job_id,
         job_name=job_names.get(job_id, ""),
         session_type=str(raw.get("sessionType") or ""),
-        state=str(raw.get("state") or ""),
+        state=_text(raw.get("state")),
         result=result,
         message=message,
         creation_time=raw.get("creationTime"),

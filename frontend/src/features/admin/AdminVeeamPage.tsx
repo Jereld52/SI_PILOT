@@ -32,6 +32,7 @@ export function AdminVeeamPage() {
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<VeeamTestResponse | null>(null);
+  const [testError, setTestError] = useState<string | null>(null);
 
   const configQuery = useQuery({
     queryKey: ["admin", "veeam", "config"],
@@ -50,6 +51,7 @@ export function AdminVeeamPage() {
     setVerifyTls(config.verify_tls);
     setTimeoutSeconds(String(config.timeout_seconds));
     setTestResult(null);
+    setTestError(null);
   }, [config]);
 
   const saveConfig = async () => {
@@ -80,12 +82,15 @@ export function AdminVeeamPage() {
   const testConnection = async () => {
     setTesting(true);
     setTestResult(null);
+    setTestError(null);
     try {
       const result = await apiFetch<VeeamTestResponse>("/admin/veeam/test", { method: "POST" });
       setTestResult(result);
       toast.success(result.message);
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.message : "Test Veeam impossible.");
+      const message = error instanceof ApiError ? error.message : "Test Veeam impossible.";
+      setTestError(message);
+      toast.error(message);
     } finally {
       setTesting(false);
     }
@@ -136,7 +141,8 @@ export function AdminVeeamPage() {
               />
               <p className="mt-1 text-[10px] text-muted-2">
                 Généralement <span className="font-mono">https://serveur-veeam:9419</span>, sans{" "}
-                <span className="font-mono">/api</span> à la fin.
+                <span className="font-mono">/api</span> à la fin. Le port 9419 répond en HTTPS :
+                une URL en <span className="font-mono">http://</span> provoque un délai dépassé.
               </p>
             </div>
             <div>
@@ -234,6 +240,12 @@ export function AdminVeeamPage() {
           {testResult ? (
             <div className="rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-[11px] text-success">
               <p className="font-semibold">{testResult.message}</p>
+            </div>
+          ) : null}
+          {testError ? (
+            <div className="rounded-lg border border-danger/25 bg-danger/10 px-3 py-2 text-[11px] text-danger">
+              <p className="font-semibold">Test de connexion échoué</p>
+              <p className="mt-0.5 leading-4">{testError}</p>
             </div>
           ) : null}
           <div className="rounded-lg border border-border-soft bg-background/30 px-3 py-2 text-[10px] leading-4 text-muted-2">

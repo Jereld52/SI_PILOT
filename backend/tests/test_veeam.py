@@ -1,3 +1,4 @@
+import httpx
 from app.schemas.veeam import (
     VeeamJobRead,
     VeeamRepositoryRead,
@@ -126,3 +127,74 @@ def test_veeam_settings_and_overview(admin_client, csrf_headers, monkeypatch):
     )
     assert reset.status_code == 200, reset.text
     assert reset.json()["enabled"] is False
+
+
+def test_veeam_base_url_defaults_to_https(admin_client, csrf_headers):
+    client, csrf = admin_client
+    saved = client.put(
+        "/api/v1/admin/veeam/config",
+        headers=csrf_headers(csrf),
+        json={
+            "enabled": False,
+            "base_url": "veeam.example.org:9419/",
+            "username": "",
+            "api_version": "1.2-rev1",
+            "verify_tls": True,
+            "timeout_seconds": 30,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["base_url"] == "https://veeam.example.org:9419"
+
+    reset = client.put(
+        "/api/v1/admin/veeam/config",
+        headers=csrf_headers(csrf),
+        json={
+            "enabled": False,
+            "base_url": "",
+            "username": "",
+            "api_version": "1.2-rev1",
+            "verify_tls": True,
+            "timeout_seconds": 30,
+        },
+    )
+    assert reset.status_code == 200, reset.text
+
+
+def test_veeam_timeout_error_is_explicit():
+    config = veeam_service.VeeamConfig(
+        enabled=True,
+        base_url="http://veeam.example.org:9419",
+        username="svc",
+        password="secret",
+        api_version="1.2-rev1",
+        verify_tls=False,
+        timeout_seconds=30,
+    )
+    message = str(veeam_service._connection_error(config, httpx.ReadTimeout("timed out")))
+    assert "Délai dépassé" in message
+    assert "https://" in message
+    assert "9419" in message
+
+
+def test_veeam_connection_refused_error_is_explicit():
+    config = veeam_service.VeeamConfig(
+        enabled=True,
+        base_url="https://veeam.example.org:9419",
+        username="svc",
+        password="secret",
+        api_version="1.2-rev1",
+        verify_tls=True,
+        timeout_seconds=10,
+    )
+    message = str(veeam_service._connection_error(config, httpx.ConnectError("refused")))
+    assert "Connexion refusée" in message
+    assert "pare-feu" in message
+
+
+def test_veeam_session_result_ignores_literal_none():
+    result, message = veeam_service._session_result(
+        {"state": "Working", "result": {"result": "None", "message": "None"}}
+    )
+    assert result == ""
+    assert message is None
