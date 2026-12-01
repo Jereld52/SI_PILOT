@@ -91,6 +91,8 @@ export function AdminSourcesPage() {
   const [ldapError, setLdapError] = useState<string | null>(null);
   const [rdmImportOpen, setRdmImportOpen] = useState(false);
 
+  const ldapSecure = ldapUrl.trim().toLowerCase().startsWith("ldaps://");
+
   const ldapQuery = useQuery({
     queryKey: ["ldap", "config"],
     queryFn: () => apiFetch<LdapConfig>("/ldap/config"),
@@ -319,14 +321,36 @@ export function AdminSourcesPage() {
                 />
               </div>
               <div>
-                <Label htmlFor="ldap-url">URL du serveur</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="ldap-url">URL du serveur</Label>
+                  <span
+                    className={cn(
+                      "text-[9px] font-semibold uppercase tracking-wide",
+                      ldapSecure ? "text-success" : "text-warning",
+                    )}
+                  >
+                    {ldapSecure ? "LDAPS · TLS" : "LDAP simple · sans TLS"}
+                  </span>
+                </div>
                 <Input
                   id="ldap-url"
                   value={ldapUrl}
                   onChange={(event) => setLdapUrl(event.target.value)}
-                  placeholder="ldaps://dc01.example.local:636"
+                  placeholder="ldap://192.168.1.10:389"
                   disabled={!canManageSettings}
                 />
+                <p className="mt-1 text-[10px] leading-4 text-muted-2">
+                  Une IP ou un nom seul est accepté :{" "}
+                  <span className="font-mono">192.168.1.10</span> devient{" "}
+                  <span className="font-mono">ldap://192.168.1.10:389</span>. Pour TLS :{" "}
+                  <span className="font-mono">ldaps://dc01.example.local:636</span>.
+                </p>
+                {!ldapSecure ? (
+                  <p className="mt-1 text-[10px] leading-4 text-warning">
+                    LDAP simple : le mot de passe du compte de service circule en clair. À réserver
+                    au réseau interne maîtrisé.
+                  </p>
+                ) : null}
               </div>
               <div>
                 <Label htmlFor="ldap-base">Base de recherche</Label>
@@ -444,13 +468,15 @@ export function AdminSourcesPage() {
                 <div>
                   <p className="text-xs font-medium text-foreground">Vérifier le certificat TLS</p>
                   <p className="text-[10px] text-muted-2">
-                    Désactivez uniquement pour un contrôleur avec certificat interne non approuvé.
+                    {ldapSecure
+                      ? "Désactivez uniquement pour un contrôleur avec certificat interne non approuvé."
+                      : "Applicable uniquement avec une URL ldaps://."}
                   </p>
                 </div>
                 <Switch
                   checked={ldapTlsVerify}
                   onCheckedChange={setLdapTlsVerify}
-                  disabled={!canManageSettings}
+                  disabled={!canManageSettings || !ldapSecure}
                   label="Vérifier le certificat TLS"
                 />
               </div>

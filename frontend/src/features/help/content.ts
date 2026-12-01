@@ -1363,8 +1363,11 @@ export const HELP_ARTICLES: HelpArticle[] = [
       p(
         "Administration → Sources de données regroupe les connexions d'enrichissement LDAP/LDAPS et Remote Desktop Manager.",
       ),
+      p(
+        "L'URL accepte une IP ou un nom seul : 192.168.1.10 devient ldap://192.168.1.10:389. Utilisez ldaps://serveur:636 pour chiffrer la connexion ; en LDAP simple, le mot de passe du compte de service circule en clair sur le réseau.",
+      ),
       list([
-        "LDAP : URL, base de recherche, compte de service, filtre utilisateurs et vérification TLS.",
+        "LDAP : URL (ldap://IP:389 ou ldaps://serveur:636), base de recherche, compte de service, filtre utilisateurs et vérification TLS.",
         "Test de connexion et prévisualisation des utilisateurs avant import.",
         "Création et mise à jour des agents par correspondance e-mail ou identifiant.",
         "RDM : import CSV des serveurs, VM et équipements réseau.",

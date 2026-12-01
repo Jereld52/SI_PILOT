@@ -4,6 +4,7 @@ import json
 import ssl
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.errors import NotFoundError, ValidationAppError
@@ -96,11 +97,45 @@ def _set_value(db: Session, key: str, value: Any, *, is_secret: bool = False) ->
         setting.updated_at = datetime.now(UTC)
 
 
+def _guess_url(value: str) -> str:
+    url = (value or "").strip()
+    if not url:
+        return ""
+    if "://" not in url:
+        return f"ldap://{url}"
+    return url
+
+
+def _normalize_ldap_url(raw: str) -> str:
+    value = (raw or "").strip()
+    if not value:
+        return ""
+    candidate = value if "://" in value else f"ldap://{value}"
+    parts = urlsplit(candidate)
+    scheme = parts.scheme.lower()
+    if scheme not in {"ldap", "ldaps"}:
+        raise ValidationAppError(
+            "L'URL LDAP doit utiliser ldap:// (port 389) ou ldaps:// (port 636)."
+        )
+    host = parts.hostname
+    if not host:
+        raise ValidationAppError("Renseignez l'adresse IP ou le nom du serveur LDAP.")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValidationAppError("Le port LDAP est invalide.") from exc
+    resolved_port = port or (636 if scheme == "ldaps" else 389)
+    if not 1 <= resolved_port <= 65535:
+        raise ValidationAppError("Le port LDAP doit être compris entre 1 et 65535.")
+    netloc = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    return f"{scheme}://{netloc}:{resolved_port}"
+
+
 def get_config(db: Session) -> LdapConfigRead:
     encrypted = _value(db, "ldap.bind_password_encrypted", "") or ""
     return LdapConfigRead(
         enabled=bool(_value(db, "ldap.enabled", False)),
-        url=str(_value(db, "ldap.url", "") or ""),
+        url=_guess_url(str(_value(db, "ldap.url", "") or "")),
         base_dn=str(_value(db, "ldap.base_dn", "") or ""),
         bind_dn=str(_value(db, "ldap.bind_dn", "") or ""),
         user_filter=str(_value(db, "ldap.user_filter", DEFAULT_FILTER) or DEFAULT_FILTER),
@@ -120,9 +155,7 @@ def update_config(
     actor: User,
     request: Request | None = None,
 ) -> LdapConfigRead:
-    url = payload.url.strip()
-    if url and not url.lower().startswith(("ldap://", "ldaps://")):
-        raise ValidationAppError("L'URL LDAP doit commencer par ldap:// ou ldaps://.")
+    url = _normalize_ldap_url(payload.url)
     if payload.enabled and (not url or not payload.base_dn.strip()):
         raise ValidationAppError(
             "L'URL et la base de recherche sont obligatoires pour activer la synchronisation."
@@ -187,9 +220,10 @@ def _connection(db: Session, *, read_only: bool = True):
             "Le module ldap3 n'est pas installé sur le serveur."
         ) from exc
 
-    url = str(_value(db, "ldap.url", "") or "")
+    url = _guess_url(str(_value(db, "ldap.url", "") or ""))
     if not url:
         raise ValidationAppError("Configurez d'abord l'URL du serveur LDAP.")
+    secure = url.lower().startswith("ldaps://")
     tls_verify = bool(_value(db, "ldap.tls_verify", True))
     bind_dn = str(_value(db, "ldap.bind_dn", "") or "")
     encrypted = str(_value(db, "ldap.bind_password_encrypted", "") or "")
@@ -197,8 +231,10 @@ def _connection(db: Session, *, read_only: bool = True):
     try:
         server = Server(
             url,
-            use_ssl=url.lower().startswith("ldaps://"),
-            tls=Tls(validate=ssl.CERT_REQUIRED if tls_verify else ssl.CERT_NONE),
+            use_ssl=secure,
+            tls=Tls(validate=ssl.CERT_REQUIRED if tls_verify else ssl.CERT_NONE)
+            if secure
+            else None,
             get_info=ALL,
             connect_timeout=8,
         )
@@ -212,12 +248,16 @@ def _connection(db: Session, *, read_only: bool = True):
         )
         return connection, server, SUBTREE
     except Exception as exc:
-        raise ValidationAppError(f"Connexion LDAP impossible : {_safe_error(exc)}") from exc
+        raise ValidationAppError(
+            f"Connexion LDAP impossible vers {url} : {_safe_error(exc)}. "
+            "Vérifiez l'adresse, le port (389 en LDAP, 636 en LDAPS) et le pare-feu."
+        ) from exc
 
 
 def test_connection(db: Session) -> LdapTestResponse:
     connection, server, subtree = _connection(db)
     base_dn = str(_value(db, "ldap.base_dn", "") or "")
+    bind_dn = str(_value(db, "ldap.bind_dn", "") or "")
     user_filter = str(_value(db, "ldap.user_filter", DEFAULT_FILTER) or DEFAULT_FILTER)
     count = None
     try:
@@ -235,9 +275,22 @@ def test_connection(db: Session) -> LdapTestResponse:
         info = server.info
         vendor = getattr(info, "vendor_name", None) if info else None
         version = getattr(info, "vendor_version", None) if info else None
+        message = (
+            "Connexion LDAP établie. "
+            f"{count if count is not None else 0} utilisateur(s) détecté(s) "
+            "dans la première page."
+        )
+        if not bind_dn:
+            message += (
+                " Connexion anonyme : renseignez un compte de service pour lire l'annuaire."
+            )
+        elif count == 0:
+            message += (
+                " Vérifiez la base de recherche et les droits de lecture du compte de service."
+            )
         return LdapTestResponse(
             success=True,
-            message=f"Connexion LDAP établie. {count if count is not None else 0} utilisateur(s) détecté(s) dans la première page.",
+            message=message,
             server_vendor=str(vendor) if vendor else None,
             server_version=str(version) if version else None,
             user_count=count,
