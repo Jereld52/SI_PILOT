@@ -17,6 +17,7 @@ if (-not $SkipBuild) {
     if (-not $npm) {
         throw "npm introuvable. Installez Node.js LTS ou exécutez setup-windows.ps1."
     }
+    Write-Host "Compilation du frontend..."
     Push-Location (Join-Path $Root "frontend")
     try {
         npm run build
@@ -48,7 +49,7 @@ else {
 }
 
 if ($OpenBrowser) {
-    $browserCommand = "for (`$i = 0; `$i -lt 60; `$i++) { try { `$r = Invoke-WebRequest 'http://127.0.0.1:$Port/health' -UseBasicParsing -TimeoutSec 2; if (`$r.StatusCode -eq 200) { Start-Process '$PublicUrl'; break } } catch {}; Start-Sleep -Milliseconds 500 }"
+    $browserCommand = "for (`$i = 0; `$i -lt 120; `$i++) { try { `$r = Invoke-WebRequest 'http://127.0.0.1:$Port/api/v1/health/ready' -UseBasicParsing -TimeoutSec 2; if (`$r.StatusCode -eq 200) { Start-Process '$PublicUrl'; break } } catch {}; Start-Sleep -Milliseconds 1000 }"
     Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command", $browserCommand | Out-Null
 }
 
