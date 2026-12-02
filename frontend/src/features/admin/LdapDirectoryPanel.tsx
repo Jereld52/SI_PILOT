@@ -1,10 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
-import { Pencil, Plus, Search, ShieldAlert, UsersRound } from "lucide-react";
+import {
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  ShieldAlert,
+  UsersRound,
+} from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -18,25 +28,38 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { LdapGroupsDialog } from "@/features/admin/LdapGroupsDialog";
+import { LdapProfilesDialog } from "@/features/admin/LdapProfilesDialog";
 import { LdapUserDialog } from "@/features/admin/LdapUserDialog";
 import { ApiError, apiFetch } from "@/lib/api";
-import type { LdapDirectoryUser, LdapDirectoryUserList } from "@/types/api";
+import type {
+  LdapDirectoryUser,
+  LdapDirectoryUserList,
+  LdapPreviewResponse,
+  LdapSyncResponse,
+} from "@/types/api";
 
 interface LdapDirectoryPanelProps {
   canManage: boolean;
+  canSync: boolean;
   writeEnabled: boolean;
   configured: boolean;
+  upnSuffix?: string;
 }
 
 export function LdapDirectoryPanel({
   canManage,
+  canSync,
   writeEnabled,
   configured,
+  upnSuffix,
 }: LdapDirectoryPanelProps) {
   const [query, setQuery] = useState("");
   const [userDialogOpen, setUserDialogOpen] = useState(false);
   const [editing, setEditing] = useState<LdapDirectoryUser | null>(null);
   const [groupsUser, setGroupsUser] = useState<LdapDirectoryUser | null>(null);
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [syncPreview, setSyncPreview] = useState<LdapPreviewResponse | null>(null);
+  const [syncing, setSyncing] = useState(false);
 
   const usersQuery = useQuery({
     queryKey: ["ldap", "directory", "users", query],
@@ -48,6 +71,42 @@ export function LdapDirectoryPanel({
   });
 
   const canWrite = canManage && writeEnabled;
+
+  const startSync = async () => {
+    setSyncing(true);
+    try {
+      const preview = await apiFetch<LdapPreviewResponse>(
+        "/ldap/preview?update_existing=true",
+        { method: "POST" },
+      );
+      setSyncPreview(preview);
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : "Prévisualisation de la synchronisation impossible.",
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const applySync = async () => {
+    setSyncing(true);
+    try {
+      const result = await apiFetch<LdapSyncResponse>("/ldap/sync", {
+        method: "POST",
+        body: JSON.stringify({ update_existing: true }),
+      });
+      toast.success(result.message);
+      setSyncPreview(null);
+      void usersQuery.refetch();
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : "Synchronisation des agents impossible.",
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -114,18 +173,50 @@ export function LdapDirectoryPanel({
                 <UsersRound className="h-4 w-4 text-accent" />
                 Utilisateurs Active Directory
               </CardTitle>
-              {canWrite ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canSync ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={syncing}
+                    onClick={() => void startSync()}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Mettre à jour les agents
+                  </Button>
+                ) : null}
+                {canManage ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setProfilesOpen(true)}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    Profils
+                  </Button>
+                ) : null}
                 <Button
-                  size="sm"
-                  onClick={() => {
-                    setEditing(null);
-                    setUserDialogOpen(true);
-                  }}
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Actualiser la liste"
+                  loading={usersQuery.isFetching}
+                  onClick={() => void usersQuery.refetch()}
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Créer un utilisateur
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
-              ) : null}
+                {canWrite ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setEditing(null);
+                      setUserDialogOpen(true);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Créer un utilisateur
+                  </Button>
+                ) : null}
+              </div>
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -234,6 +325,38 @@ export function LdapDirectoryPanel({
         onOpenChange={setUserDialogOpen}
         user={editing}
         onSaved={() => void usersQuery.refetch()}
+        upnSuffix={upnSuffix}
+      />
+      <LdapProfilesDialog open={profilesOpen} onOpenChange={setProfilesOpen} />
+      <ConfirmDialog
+        open={Boolean(syncPreview)}
+        onOpenChange={(open) => {
+          if (!open) setSyncPreview(null);
+        }}
+        title="Mettre à jour les agents depuis Active Directory"
+        description={
+          syncPreview ? (
+            <span className="block space-y-1">
+              <span className="block">
+                {syncPreview.to_create} agent(s) à créer, {syncPreview.to_update} à mettre à
+                jour, {syncPreview.skipped} ignoré(s).
+              </span>
+              {syncPreview.errors > 0 ? (
+                <span className="block text-warning">
+                  {syncPreview.errors} erreur(s) détectée(s).
+                </span>
+              ) : null}
+              <span className="block text-[10px] text-muted-2">
+                Les agents SI PILOT seront alignés sur l'annuaire (nom, service, fonction,
+                e-mail).
+              </span>
+            </span>
+          ) : null
+        }
+        confirmLabel="Synchroniser"
+        tone="primary"
+        loading={syncing}
+        onConfirm={() => void applySync()}
       />
       <LdapGroupsDialog
         open={Boolean(groupsUser)}

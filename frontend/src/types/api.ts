@@ -656,6 +656,19 @@ export interface LdapConfig {
   upn_suffix: string;
 }
 
+export interface LdapProfile {
+  key: string;
+  label: string;
+  ou_dn: string;
+  group_dns: string[];
+  valid_days: number;
+  description: string;
+}
+
+export interface LdapProfileList {
+  profiles: LdapProfile[];
+}
+
 export interface LdapTestResponse {
   success: boolean;
   message: string;

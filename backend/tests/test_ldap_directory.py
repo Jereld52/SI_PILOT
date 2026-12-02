@@ -82,3 +82,97 @@ def test_ldap_config_accepts_ip_only(admin_client, csrf_headers):
         json=_payload(current["url"]),
     )
     assert restored.status_code == 200, restored.text
+
+
+def test_ldap_account_expires_filetime():
+    from datetime import UTC, date, datetime
+
+    value = int(ldap_service._account_expires(date(2026, 12, 31)))
+    expected = int(
+        (
+            datetime(2026, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+            - datetime(1601, 1, 1, tzinfo=UTC)
+        ).total_seconds()
+        * 10_000_000
+    )
+    assert value == expected
+    assert value > 0
+
+
+def test_ldap_profiles_defaults_and_update(admin_client, csrf_headers):
+    client, csrf = admin_client
+    initial = client.get("/api/v1/ldap/profiles")
+    assert initial.status_code == 200, initial.text
+    assert {item["key"] for item in initial.json()["profiles"]} == {
+        "permanent",
+        "temporary",
+        "intern",
+    }
+
+    updated = client.put(
+        "/api/v1/ldap/profiles",
+        headers=csrf_headers(csrf),
+        json={
+            "profiles": [
+                {
+                    "key": "permanent",
+                    "label": "Permanent",
+                    "ou_dn": "OU=Agents,DC=example,DC=local",
+                    "group_dns": ["CN=Groupe,DC=example,DC=local"],
+                    "valid_days": 0,
+                    "description": "Compte permanent",
+                },
+                {
+                    "key": "temporary",
+                    "label": "Temporaire",
+                    "ou_dn": "",
+                    "group_dns": [],
+                    "valid_days": 30,
+                    "description": "",
+                },
+                {
+                    "key": "intern",
+                    "label": "Stagiaire",
+                    "ou_dn": "",
+                    "group_dns": [],
+                    "valid_days": 15,
+                    "description": "",
+                },
+            ]
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    by_key = {item["key"]: item for item in updated.json()["profiles"]}
+    assert by_key["permanent"]["ou_dn"] == "OU=Agents,DC=example,DC=local"
+    assert by_key["permanent"]["group_dns"] == ["CN=Groupe,DC=example,DC=local"]
+    assert by_key["temporary"]["valid_days"] == 30
+
+    unknown = client.put(
+        "/api/v1/ldap/profiles",
+        headers=csrf_headers(csrf),
+        json={
+            "profiles": [
+                {
+                    "key": "autre",
+                    "label": "Autre",
+                    "ou_dn": "",
+                    "group_dns": [],
+                    "valid_days": 0,
+                    "description": "",
+                }
+            ]
+        },
+    )
+    assert unknown.status_code == 422
+
+    reset = client.put(
+        "/api/v1/ldap/profiles",
+        headers=csrf_headers(csrf),
+        json={"profiles": []},
+    )
+    assert reset.status_code == 200, reset.text
+    assert {item["key"] for item in reset.json()["profiles"]} == {
+        "permanent",
+        "temporary",
+        "intern",
+    }

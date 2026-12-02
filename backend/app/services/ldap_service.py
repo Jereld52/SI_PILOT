@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import ssl
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -25,6 +25,9 @@ from app.schemas.ldap import (
     LdapDirectoryUserUpdate,
     LdapGroupMembershipUpdate,
     LdapPreviewResponse,
+    LdapProfile,
+    LdapProfileList,
+    LdapProfilesUpdate,
     LdapSyncResponse,
     LdapTestResponse,
     LdapUserPreview,
@@ -37,6 +40,33 @@ from sqlalchemy.orm import Session
 DEFAULT_FILTER = (
     "(&(objectCategory=person)(objectClass=user)"
     "(!(userAccountControl:1.2.840.113556.1.4.803:=2)))"
+)
+
+DEFAULT_PROFILES: tuple[dict[str, Any], ...] = (
+    {
+        "key": "permanent",
+        "label": "Compte permanent",
+        "ou_dn": "",
+        "group_dns": [],
+        "valid_days": 0,
+        "description": "Compte permanent",
+    },
+    {
+        "key": "temporary",
+        "label": "Compte temporaire",
+        "ou_dn": "",
+        "group_dns": [],
+        "valid_days": 90,
+        "description": "Compte temporaire",
+    },
+    {
+        "key": "intern",
+        "label": "Compte stagiaire",
+        "ou_dn": "",
+        "group_dns": [],
+        "valid_days": 60,
+        "description": "Compte stagiaire",
+    },
 )
 
 LDAP_ATTRIBUTES = [
@@ -201,6 +231,77 @@ def update_config(
     )
     db.commit()
     return get_config(db)
+
+
+def _account_expires(value: date) -> str:
+    end = datetime.combine(value, time.max, tzinfo=UTC)
+    offset = end - datetime(1601, 1, 1, tzinfo=UTC)
+    return str(int(offset.total_seconds() * 10_000_000))
+
+
+def get_profiles(db: Session) -> LdapProfileList:
+    stored = _value(db, "ldap.profiles", None)
+    by_key: dict[str, dict[str, Any]] = {}
+    if isinstance(stored, list):
+        for item in stored:
+            if isinstance(item, dict) and item.get("key"):
+                by_key[str(item["key"])] = item
+    profiles: list[LdapProfile] = []
+    for default in DEFAULT_PROFILES:
+        data = dict(default)
+        data.update(
+            {
+                key: value
+                for key, value in by_key.get(str(default["key"]), {}).items()
+                if key != "key"
+            }
+        )
+        profiles.append(LdapProfile(**data))
+    return LdapProfileList(profiles=profiles)
+
+
+def update_profiles(
+    db: Session,
+    payload: LdapProfilesUpdate,
+    *,
+    actor: User,
+    request: Request | None = None,
+) -> LdapProfileList:
+    allowed = {str(item["key"]) for item in DEFAULT_PROFILES}
+    sent = {profile.key: profile for profile in payload.profiles}
+    unknown = set(sent) - allowed
+    if unknown:
+        raise ValidationAppError("Profil inconnu : " + ", ".join(sorted(unknown)))
+    merged: list[dict[str, Any]] = []
+    for default in DEFAULT_PROFILES:
+        key = str(default["key"])
+        profile = sent.get(key)
+        if profile is None:
+            merged.append(dict(default))
+            continue
+        merged.append(
+            {
+                "key": key,
+                "label": profile.label.strip() or str(default["label"]),
+                "ou_dn": profile.ou_dn.strip(),
+                "group_dns": [dn.strip() for dn in profile.group_dns if dn.strip()],
+                "valid_days": profile.valid_days,
+                "description": profile.description.strip(),
+            }
+        )
+    _set_value(db, "ldap.profiles", merged)
+    write_audit(
+        db,
+        module="ldap",
+        action="ldap_profiles_updated",
+        actor=actor,
+        entity_type="setting",
+        entity_label="ldap.profiles",
+        after={"profiles": merged},
+        request=request,
+    )
+    db.commit()
+    return get_profiles(db)
 
 
 def _safe_error(exc: Exception) -> str:
@@ -751,7 +852,19 @@ def create_directory_user(
 ) -> LdapDirectoryActionResponse:
     _require_ldaps_for_password(db, payload.password)
     ldap3, _, escape_rdn = _ldap3()
-    base = _users_base(db)
+    profile = next(
+        (
+            item
+            for item in get_profiles(db).profiles
+            if payload.profile and item.key == payload.profile
+        ),
+        None,
+    )
+    base = (
+        (payload.ou_dn or "").strip()
+        or (profile.ou_dn if profile else "")
+        or _users_base(db)
+    )
     if not base:
         raise ValidationAppError("Configurez l'OU ou la base de création des utilisateurs.")
     connection, _, _ = _connection(db, read_only=False)
@@ -759,6 +872,22 @@ def create_directory_user(
     user_dn = f"CN={escape_rdn(display_name)},{base}"
     suffix = str(_value(db, "ldap.upn_suffix", "") or "")
     upn = f"{payload.login}{suffix}" if suffix else str(payload.email)
+    description = (payload.description or "").strip() or (
+        profile.description if profile else ""
+    )
+    expires_at = payload.expires_at
+    if expires_at is None and profile and profile.valid_days > 0:
+        expires_at = date.today() + timedelta(days=profile.valid_days)
+    group_dns = list(
+        dict.fromkeys(
+            dn
+            for dn in [
+                *payload.group_dns,
+                *(profile.group_dns if profile else []),
+            ]
+            if dn
+        )
+    )
     attributes: dict[str, Any] = {
         "objectClass": ["top", "person", "organizationalPerson", "user"],
         "cn": display_name,
@@ -770,6 +899,8 @@ def create_directory_user(
         "mail": str(payload.email),
         "userAccountControl": "514",
     }
+    if description:
+        attributes["description"] = description
     if payload.department:
         attributes["department"] = payload.department
     if payload.title:
@@ -796,6 +927,29 @@ def create_directory_user(
                 raise ValidationAppError(
                     f"Activation impossible : {connection.result.get('description', 'erreur AD')}"
                 )
+        added_groups: list[str] = []
+        if expires_at is not None and not connection.modify(
+            user_dn,
+            {
+                "accountExpires": [
+                    (ldap3.MODIFY_REPLACE, [_account_expires(expires_at)])
+                ]
+            },
+        ):
+            raise ValidationAppError(
+                "Définition de la date d'expiration impossible : "
+                f"{connection.result.get('description', 'erreur AD')}"
+            )
+        for group_dn in group_dns:
+            if not connection.modify(
+                group_dn,
+                {"member": [(ldap3.MODIFY_ADD, [user_dn])]},
+            ):
+                raise ValidationAppError(
+                    f"Ajout au groupe impossible ({group_dn}) : "
+                    f"{connection.result.get('description', 'erreur AD')}"
+                )
+            added_groups.append(group_dn)
         write_audit(
             db,
             module="ldap",
@@ -809,6 +963,11 @@ def create_directory_user(
                 "email": str(payload.email),
                 "enabled": bool(payload.password),
                 "department": payload.department,
+                "profile": profile.key if profile else payload.profile,
+                "ou_dn": base,
+                "description": description,
+                "expires_at": expires_at.isoformat() if expires_at else None,
+                "groups": added_groups,
             },
             request=request,
         )
@@ -818,6 +977,10 @@ def create_directory_user(
             if payload.password
             else "Utilisateur créé mais désactivé : définissez un mot de passe dans Active Directory pour l'activer."
         )
+        if added_groups:
+            message += f" Ajouté à {len(added_groups)} groupe(s)."
+        if expires_at is not None:
+            message += f" Expire le {expires_at.strftime('%d/%m/%Y')}."
         return LdapDirectoryActionResponse(
             message=message,
             user=LdapDirectoryUser(

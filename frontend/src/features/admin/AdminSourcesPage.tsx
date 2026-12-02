@@ -638,8 +638,10 @@ export function AdminSourcesPage() {
       {tab === "directory" ? (
         <LdapDirectoryPanel
           canManage={canManageSettings}
+          canSync={canPreview && canApply}
           writeEnabled={ldapQuery.data?.write_enabled ?? false}
           configured={ldapConfigured}
+          upnSuffix={ldapUpnSuffix}
         />
       ) : null}
 

@@ -14,6 +14,8 @@ from app.schemas.ldap import (
     LdapDirectoryUserUpdate,
     LdapGroupMembershipUpdate,
     LdapPreviewResponse,
+    LdapProfileList,
+    LdapProfilesUpdate,
     LdapSyncRequest,
     LdapSyncResponse,
     LdapTestResponse,
@@ -71,6 +73,24 @@ def sync_agents(
         actor=actor,
         request=request,
     )
+
+
+@router.get("/profiles", response_model=LdapProfileList)
+def get_profiles(
+    _: User = Depends(require_permission("admin.settings.read")),
+    db: Session = Depends(get_db),
+):
+    return ldap_service.get_profiles(db)
+
+
+@router.put("/profiles", response_model=LdapProfileList)
+def update_profiles(
+    payload: LdapProfilesUpdate,
+    request: Request,
+    actor: User = Depends(require_permission("admin.settings.manage")),
+    db: Session = Depends(get_db),
+):
+    return ldap_service.update_profiles(db, payload, actor=actor, request=request)
 
 
 @router.get("/directory/users", response_model=LdapDirectoryUserList)

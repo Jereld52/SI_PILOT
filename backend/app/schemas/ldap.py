@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
@@ -37,6 +38,23 @@ class LdapTestResponse(BaseModel):
     server_vendor: str | None = None
     server_version: str | None = None
     user_count: int | None = None
+
+
+class LdapProfile(BaseModel):
+    key: str
+    label: str
+    ou_dn: str = ""
+    group_dns: list[str] = Field(default_factory=list)
+    valid_days: int = Field(default=0, ge=0, le=3650)
+    description: str = ""
+
+
+class LdapProfileList(BaseModel):
+    profiles: list[LdapProfile] = Field(default_factory=list)
+
+
+class LdapProfilesUpdate(BaseModel):
+    profiles: list[LdapProfile] = Field(default_factory=list)
 
 
 class LdapUserPreview(BaseModel):
@@ -115,6 +133,11 @@ class LdapDirectoryUserCreate(BaseModel):
     department: str | None = Field(default=None, max_length=180)
     title: str | None = Field(default=None, max_length=180)
     phone: str | None = Field(default=None, max_length=60)
+    profile: str | None = Field(default=None, max_length=30)
+    ou_dn: str | None = Field(default=None, max_length=500)
+    group_dns: list[str] = Field(default_factory=list)
+    expires_at: date | None = None
+    description: str | None = Field(default=None, max_length=500)
 
 
 class LdapDirectoryUserUpdate(BaseModel):

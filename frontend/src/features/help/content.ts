@@ -1390,7 +1390,9 @@ export const HELP_ARTICLES: HelpArticle[] = [
       ),
       list([
         "Recherche des utilisateurs par nom, identifiant ou e-mail.",
-        "Création d'un compte dans l'OU configurée.",
+        "Bouton « Mettre à jour les agents » : prévisualisation puis synchronisation des agents SI PILOT depuis l'annuaire.",
+        "Profils de création : compte permanent, compte temporaire et compte stagiaire, avec OU, groupes par défaut, durée de validité et description.",
+        "Création d'un compte dans l'OU du profil, avec ajout automatique aux groupes prévus.",
         "Modification du prénom, du nom, de l'e-mail, du service, de la fonction et du téléphone.",
         "Activation ou désactivation du compte.",
         "Ajout et retrait de l'utilisateur dans les groupes AD.",
@@ -1400,7 +1402,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Configurer l'OU de création des utilisateurs et la base des groupes.",
         "Activer « Gestion de l'annuaire » et enregistrer.",
         "Ouvrir l'onglet Utilisateurs & groupes.",
-        "Créer ou modifier un utilisateur, puis gérer ses groupes.",
+        "Configurer les profils via le bouton « Profils » : OU, groupes, validité et description.",
+        "Créer un utilisateur en choisissant un profil, puis gérer ses groupes.",
       ]),
       note(
         "warning",
