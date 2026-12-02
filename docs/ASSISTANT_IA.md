@@ -23,10 +23,14 @@
 - le fournisseur et l'URL de base ;
 - le modèle ;
 - la clé d'API (chiffrée avec `FIELD_ENCRYPTION_KEY`, jamais renvoyée par l'API) ;
-- la température, le nombre maximal de jetons et le délai ;
+- la température, le nombre maximal de jetons et le délai (180 s par défaut) ;
 - l'envoi ou non d'un contexte agrégé du parc.
 
-Le bouton **Tester la connexion** envoie une requête minimale au fournisseur.
+Le bouton **Tester la connexion** envoie une requête minimale au fournisseur, avec un budget de
+jetons suffisant pour les modèles raisonneurs.
+
+En cas de dépassement de délai, le message indique le modèle, la durée configurée et l'écran où
+augmenter cette valeur (**Administration → Assistant IA**).
 
 ## 3. Contexte envoyé
 

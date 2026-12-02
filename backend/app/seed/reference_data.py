@@ -164,7 +164,7 @@ DEFAULT_SETTINGS: tuple[tuple[str, object, str, bool, str], ...] = (
     ("ai.api_key_encrypted", "", "ai", True, "Clé d'API du fournisseur IA, chiffrée"),
     ("ai.temperature", 0.2, "ai", False, "Température de génération (0 à 2)"),
     ("ai.max_tokens", 1200, "ai", False, "Nombre maximal de jetons en réponse"),
-    ("ai.timeout_seconds", 60, "ai", False, "Délai maximal des appels IA"),
+    ("ai.timeout_seconds", 180, "ai", False, "Délai maximal des appels IA"),
     ("ai.include_fleet_context", True, "ai", False, "Envoyer un contexte agrégé du parc"),
     ("modules.disabled", [], "modules", False, "Modules désactivés"),
     ("veeam.enabled", False, "veeam", False, "Activer la connexion Veeam"),

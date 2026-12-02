@@ -150,7 +150,7 @@ def get_config(db: Session) -> AiConfig:
         api_key=(decrypt_secret(encrypted) or "") if encrypted else "",
         temperature=float(str(_value(db, "ai.temperature", 0.2) or 0.2)),
         max_tokens=int(str(_value(db, "ai.max_tokens", 1200) or 1200)),
-        timeout_seconds=int(str(_value(db, "ai.timeout_seconds", 60) or 60)),
+        timeout_seconds=int(str(_value(db, "ai.timeout_seconds", 180) or 180)),
         include_fleet_context=bool(_value(db, "ai.include_fleet_context", True)),
     )
 
@@ -735,6 +735,32 @@ def _extract_openai_content(payload: dict[str, Any]) -> str:
     )
 
 
+def _http_timeout(config: AiConfig) -> httpx.Timeout:
+    return httpx.Timeout(
+        connect=10.0,
+        read=float(config.timeout_seconds),
+        write=60.0,
+        pool=10.0,
+    )
+
+
+def _provider_error(
+    config: AiConfig, exc: httpx.HTTPError, label: str
+) -> ValidationAppError:
+    if isinstance(exc, httpx.ConnectTimeout):
+        return ValidationAppError(
+            f"Connexion à {label} impossible : délai de connexion dépassé "
+            f"({config.base_url}). Vérifiez l'URL et l'accès réseau."
+        )
+    if isinstance(exc, httpx.ReadTimeout):
+        return ValidationAppError(
+            f"{label} n'a pas répondu dans le délai de {config.timeout_seconds} s "
+            f"({config.provider} · {config.model}). Réessayez, ou augmentez le délai "
+            "dans Administration → Assistant IA."
+        )
+    return ValidationAppError(f"Connexion à {label} impossible : {exc}")
+
+
 def _complete_ollama(
     config: AiConfig, messages: list[dict[str, str]], token_limit: int
 ) -> tuple[str, dict[str, int] | None]:
@@ -753,12 +779,10 @@ def _complete_ollama(
         },
     }
     try:
-        with httpx.Client(timeout=config.timeout_seconds, follow_redirects=True) as client:
+        with httpx.Client(timeout=_http_timeout(config), follow_redirects=True) as client:
             response = client.post(url, json=payload)
     except httpx.HTTPError as exc:
-        raise ValidationAppError(
-            f"Connexion au serveur Ollama impossible : {exc}"
-        ) from exc
+        raise _provider_error(config, exc, "Le serveur Ollama") from exc
     if response.status_code >= 400:
         detail = response.text[:400].strip()
         raise ValidationAppError(
@@ -840,12 +864,10 @@ def _complete(
         }
 
     try:
-        with httpx.Client(timeout=config.timeout_seconds, follow_redirects=True) as client:
+        with httpx.Client(timeout=_http_timeout(config), follow_redirects=True) as client:
             response = client.post(url, headers=headers, json=body)
     except httpx.HTTPError as exc:
-        raise ValidationAppError(
-            f"Connexion au fournisseur IA impossible : {exc}"
-        ) from exc
+        raise _provider_error(config, exc, "Le fournisseur IA") from exc
     if response.status_code >= 400:
         detail = response.text[:400].strip()
         raise ValidationAppError(
@@ -1024,7 +1046,7 @@ def test_connection(
                     "content": "Réponds uniquement par le mot OK.",
                 }
             ],
-            max_tokens=20,
+            max_tokens=512,
         )
     except ValidationAppError:
         raise

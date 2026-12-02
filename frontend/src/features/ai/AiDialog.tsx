@@ -1100,6 +1100,7 @@ export function AiDialog({
               value={input}
               onChange={(event) => setInput(event.target.value)}
               rows={3}
+              maxLength={8000}
               placeholder="Posez une question sur le parc, les demandes, les achats, l'infrastructure…"
               className="min-h-[84px] resize-none border-0 bg-transparent text-sm shadow-none focus-visible:ring-0"
               onKeyDown={(event) => {

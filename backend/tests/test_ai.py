@@ -733,3 +733,27 @@ def test_ai_document_search_and_rgpd_tools(admin_client, csrf_headers):
         headers=csrf_headers(csrf),
     )
     assert archived.status_code == 200, archived.text
+
+
+def test_ai_timeout_error_is_explicit():
+    import httpx
+
+    config = ai_service.AiConfig(
+        enabled=True,
+        provider="custom",
+        base_url="https://ai.example.org/v1",
+        model="modele-test",
+        api_key="secret",
+        temperature=0.2,
+        max_tokens=1200,
+        timeout_seconds=180,
+        include_fleet_context=False,
+    )
+    message = str(
+        ai_service._provider_error(
+            config, httpx.ReadTimeout("The read operation timed out"), "Le fournisseur IA"
+        )
+    )
+    assert "180" in message
+    assert "Administration" in message
+    assert "modele-test" in message

@@ -149,7 +149,7 @@ export function AdminAiPage() {
   const [apiKey, setApiKey] = useState("");
   const [temperature, setTemperature] = useState("0.2");
   const [maxTokens, setMaxTokens] = useState("1200");
-  const [timeoutSeconds, setTimeoutSeconds] = useState("60");
+  const [timeoutSeconds, setTimeoutSeconds] = useState("180");
   const [includeContext, setIncludeContext] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -205,7 +205,7 @@ export function AdminAiPage() {
           api_key: apiKey || null,
           temperature: Number(temperature) || 0.2,
           max_tokens: Number(maxTokens) || 1200,
-          timeout_seconds: Number(timeoutSeconds) || 60,
+          timeout_seconds: Number(timeoutSeconds) || 180,
           include_fleet_context: includeContext,
         }),
       });
@@ -405,6 +405,9 @@ export function AdminAiPage() {
                 value={timeoutSeconds}
                 onChange={(event) => setTimeoutSeconds(event.target.value)}
               />
+              <p className="mt-1 text-[10px] text-muted-2">
+                Les modèles raisonneurs peuvent dépasser 60 s.
+              </p>
             </div>
             <label className="flex items-center gap-2 pt-5 text-[11px] text-muted">
               <Switch checked={enabled} onCheckedChange={setEnabled} />

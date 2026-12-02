@@ -29,7 +29,7 @@ class AiConfigRead(BaseModel):
     api_key_set: bool = False
     temperature: float = 0.2
     max_tokens: int = 1200
-    timeout_seconds: int = 60
+    timeout_seconds: int = 180
     include_fleet_context: bool = True
     configured: bool = False
 
@@ -42,7 +42,7 @@ class AiConfigUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
     temperature: float = Field(default=0.2, ge=0, le=2)
     max_tokens: int = Field(default=1200, ge=100, le=8000)
-    timeout_seconds: int = Field(default=60, ge=10, le=300)
+    timeout_seconds: int = Field(default=180, ge=10, le=300)
     include_fleet_context: bool = True
 
 
