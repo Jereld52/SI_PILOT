@@ -9,7 +9,17 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $Dist = Join-Path $Root "frontend\dist"
+$LogDir = Join-Path $Root ".runtime"
+$StartupLog = Join-Path $LogDir "launcher.log"
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
+function Write-StartupLog([string]$Message) {
+    $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
+    Add-Content -Path $StartupLog -Value $line -Encoding UTF8
+}
+
+Write-Host "Vérification de PostgreSQL..."
+Write-StartupLog "PostgreSQL : vérification."
 & (Join-Path $PSScriptRoot "start-postgres.ps1")
 
 if (-not $SkipBuild) {
@@ -18,13 +28,25 @@ if (-not $SkipBuild) {
         throw "npm introuvable. Installez Node.js LTS ou exécutez setup-windows.ps1."
     }
     Write-Host "Compilation du frontend..."
+    Write-StartupLog "Compilation du frontend : début."
+    $buildStarted = Get-Date
     Push-Location (Join-Path $Root "frontend")
     try {
         npm run build
-        if ($LASTEXITCODE -ne 0) { throw "Échec de la compilation du frontend." }
+        $buildExit = $LASTEXITCODE
     }
     finally {
         Pop-Location
+    }
+    $indexFile = Join-Path $Dist "index.html"
+    $buildFresh = (Test-Path $indexFile) -and ((Get-Item $indexFile).LastWriteTime -ge $buildStarted.AddSeconds(-2))
+    Write-StartupLog "Compilation terminée : code=$buildExit, build_frais=$buildFresh."
+    if ($buildExit -ne 0 -and -not $buildFresh) {
+        throw "Échec de la compilation du frontend (code $buildExit)."
+    }
+    if ($buildExit -ne 0) {
+        Write-Host "Avertissement : npm a signalé une erreur après une compilation réussie. Le build généré est utilisé."
+        Write-StartupLog "Avertissement npm ignoré : build frais présent."
     }
 }
 
@@ -57,4 +79,10 @@ Set-Location (Join-Path $Root "backend")
 Write-Host "SI PILOT : $PublicUrl"
 Write-Host "Écoute : $BindAddress`:$Port"
 Write-Host "Documentation API : $PublicUrl/api/docs"
+Write-StartupLog "Démarrage de l'application sur $BindAddress`:$Port."
 & .\.venv\Scripts\uvicorn.exe app.main:app --host $BindAddress --port $Port
+$appExit = $LASTEXITCODE
+Write-StartupLog "Application arrêtée (code $appExit)."
+if ($appExit -ne 0) {
+    exit $appExit
+}
