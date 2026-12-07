@@ -23,9 +23,20 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # Démarrage dans une console séparée : un Ctrl+C sur l'application n'arrête plus la base.
+# Attention : ne pas utiliser -Wait, qui attendrait la fin du processus PostgreSQL (jamais).
 $argumentLine = "-D `"$PgData`" -l `"$PgLog`" -o `"-p $Port -c listen_addresses=127.0.0.1`" start"
-$process = Start-Process -FilePath $PgCtl -ArgumentList $argumentLine -WindowStyle Hidden -Wait -PassThru
-if ($process.ExitCode -ne 0) {
+Start-Process -FilePath $PgCtl -ArgumentList $argumentLine -WindowStyle Hidden | Out-Null
+
+$ready = $false
+for ($i = 0; $i -lt 40; $i++) {
+    & $PgCtl -D $PgData status *> $null
+    if ($LASTEXITCODE -eq 0) {
+        $ready = $true
+        break
+    }
+    Start-Sleep -Milliseconds 500
+}
+if (-not $ready) {
     throw "Échec du démarrage de PostgreSQL. Consultez $PgLog."
 }
 Write-Host "PostgreSQL démarré sur 127.0.0.1:$Port."
