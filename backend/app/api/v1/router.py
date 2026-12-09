@@ -14,6 +14,7 @@ from app.api.v1 import (
     commercial,
     communication,
     contracts,
+    control_panel,
     dashboard,
     data_quality,
     documents,
@@ -92,6 +93,8 @@ api_router.include_router(communication.router)
 api_router.include_router(ldap.router)
 api_router.include_router(veeam.router)
 api_router.include_router(veeam.admin_router)
+api_router.include_router(control_panel.router)
+api_router.include_router(control_panel.admin_router)
 api_router.include_router(wapt.router)
 api_router.include_router(wapt_software.router)
 api_router.include_router(statistics.router)

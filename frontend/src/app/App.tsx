@@ -172,6 +172,11 @@ const InfrastructurePage = lazy(() =>
     default: module.InfrastructurePage,
   })),
 );
+const ControlPanelPage = lazy(() =>
+  import("@/features/control-panel/ControlPanelPage").then((module) => ({
+    default: module.ControlPanelPage,
+  })),
+);
 const MobileLinesPage = lazy(() =>
   import("@/features/mobile/MobileLinesPage").then((module) => ({
     default: module.MobileLinesPage,
@@ -609,6 +614,15 @@ export function App() {
             element={
               <RequirePermission permission="infrastructure.read">
                 <InfrastructurePage />
+              </RequirePermission>
+            }
+          />
+
+          <Route
+            path="controle-applications"
+            element={
+              <RequirePermission permission="infrastructure.read">
+                <ControlPanelPage />
               </RequirePermission>
             }
           />

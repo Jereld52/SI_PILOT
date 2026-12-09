@@ -8,11 +8,13 @@ import {
   Plug,
   RefreshCw,
   Save,
+  ServerCog,
   ShieldCheck,
   Upload,
   UsersRound,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +34,7 @@ import {
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { AdminControlPanelCard } from "@/features/admin/AdminControlPanelCard";
 import { ImportDialog } from "@/features/imports/ImportDialog";
 import { LdapDirectoryPanel } from "@/features/admin/LdapDirectoryPanel";
 import { ApiError, apiFetch, buildQuery } from "@/lib/api";
@@ -44,7 +47,7 @@ import type {
   LdapTestResponse,
 } from "@/types/api";
 
-type TabKey = "ldap" | "directory" | "rdm";
+type TabKey = "ldap" | "directory" | "rdm" | "panel";
 
 const ldapStatusTones: Record<string, "success" | "info" | "warning" | "danger" | "neutral"> = {
   create: "success",
@@ -67,7 +70,13 @@ export function AdminSourcesPage() {
   const canPreview = hasPermission("imports.preview");
   const canApply = hasPermission("imports.apply");
 
-  const [tab, setTab] = useState<TabKey>("ldap");
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<TabKey>(() => {
+    const requested = searchParams.get("tab");
+    return requested === "directory" || requested === "rdm" || requested === "panel"
+      ? requested
+      : "ldap";
+  });
   const [ldapEnabled, setLdapEnabled] = useState(false);
   const [ldapUrl, setLdapUrl] = useState("");
   const [ldapBaseDn, setLdapBaseDn] = useState("");
@@ -266,6 +275,7 @@ export function AdminSourcesPage() {
           { key: "ldap" as const, label: "Active Directory", icon: Link2 },
           { key: "directory" as const, label: "Utilisateurs & groupes", icon: UsersRound },
           { key: "rdm" as const, label: "Remote Desktop Manager", icon: MonitorSmartphone },
+          { key: "panel" as const, label: "Panneau de contrôle", icon: ServerCog },
         ].map((item) => (
           <button
             key={item.key}
@@ -736,6 +746,8 @@ export function AdminSourcesPage() {
           </Card>
         </div>
       ) : null}
+
+      {tab === "panel" ? <AdminControlPanelCard /> : null}
 
       <ImportDialog
         open={rdmImportOpen}

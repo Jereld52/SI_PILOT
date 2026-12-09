@@ -746,6 +746,67 @@ export interface LdapDirectoryActionResponse {
   user: LdapDirectoryUser | null;
 }
 
+export interface ControlPanelApp {
+  id: string;
+  name: string;
+  port: number | null;
+  status: string;
+  version: string;
+  task: string | null;
+  task_state: string;
+  task_found: boolean;
+  app_root: string;
+  port_open: boolean;
+  http_status: number | null;
+  http_ok: boolean | null;
+  update_kind: string;
+}
+
+export interface ControlPanelStatus {
+  generated_at: string;
+  url: string;
+  panel_time: string;
+  update_dir: string;
+  apps: ControlPanelApp[];
+}
+
+export interface ControlPanelUpdateItem {
+  name: string;
+  size: number;
+  mtime: string;
+  kind: string;
+}
+
+export interface ControlPanelUpdates {
+  update_dir: string;
+  items: ControlPanelUpdateItem[];
+}
+
+export interface ControlPanelLog {
+  lines: string[];
+}
+
+export interface ControlPanelActionResult {
+  ok: boolean;
+  message: string;
+  output: string | null;
+}
+
+export interface ControlPanelConfig {
+  enabled: boolean;
+  url: string;
+  timeout_seconds: number;
+  password_set: boolean;
+  configured: boolean;
+}
+
+export interface ControlPanelTestResponse {
+  ok: boolean;
+  message: string;
+  app_count: number;
+  panel_version: string;
+}
+
 export interface NetworkShareItem {
   id: string;
   name: string;

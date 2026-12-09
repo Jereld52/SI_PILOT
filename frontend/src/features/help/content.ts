@@ -1354,6 +1354,38 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
   },
   {
+    slug: "controle-applications",
+    title: "Contrôle des applications",
+    summary: "Démarrer, arrêter, redémarrer et mettre à jour les applications du serveur.",
+    category: "exploitation",
+    tags: ["contrôle", "applications", "démarrage", "arrêt", "mise à jour", "serveur"],
+    blocks: [
+      p(
+        "Infrastructure → Contrôle des applications pilote le panneau de contrôle du serveur sans quitter SI PILOT.",
+      ),
+      steps([
+        "Dans Administration → Sources de données → Panneau de contrôle, saisir l'URL (par exemple http://192.168.191.7:8090) et le mot de passe du panneau.",
+        "Activer l'intégration, enregistrer puis tester la connexion.",
+        "Ouvrir Infrastructure → Contrôle des applications.",
+        "Utiliser Démarrer, Arrêter ou Redémarrer sur chaque application, ou Appliquer un paquet ZIP déposé sur le serveur.",
+      ]),
+      list([
+        "Chaque carte indique l'état, le port, la version, la tâche planifiée et le dossier de l'application.",
+        "Les paquets ZIP disponibles sont listés avec leur cible ; la mise à jour arrête, applique puis redémarre l'application.",
+        "Le journal du panneau et le dernier résultat technique sont affichés dans la page.",
+        "Toutes les actions sont journalisées dans l'audit de SI PILOT.",
+      ]),
+      note(
+        "warning",
+        "Une mise à jour ou un arrêt déconnecte les utilisateurs de l'application concernée. Vérifiez qu'aucune opération critique n'est en cours.",
+      ),
+      note(
+        "info",
+        "Le mot de passe du panneau est chiffré. Le panneau reste accessible directement à son adresse ; le bouton Ouvrir le panneau y mène.",
+      ),
+    ],
+  },
+  {
     slug: "ldap-rdm",
     title: "LDAP, Active Directory et RDM",
     summary: "Importer et enrichir les agents et l'infrastructure depuis vos sources.",
