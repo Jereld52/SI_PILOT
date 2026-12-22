@@ -196,9 +196,9 @@ powershell -ExecutionPolicy Bypass -File .\scripts\windows\start-app.ps1 -OpenBr
 ```
 
 - Développement : <http://127.0.0.1:5173>
-- Application locale : <http://127.0.0.1:8000>
-- Documentation API : <http://127.0.0.1:8000/api/docs>
-- Santé : <http://127.0.0.1:8000/api/v1/health/ready>
+- Application locale : <http://127.0.0.1:8081>
+- Documentation API : <http://127.0.0.1:8081/api/docs>
+- Santé : <http://127.0.0.1:8081/api/v1/health/ready>
 
 ### Raccourci bureau
 

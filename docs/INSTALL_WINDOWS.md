@@ -52,7 +52,7 @@ powershell -ExecutionPolicy Bypass -File C:\SI_PILOT\scripts\windows\start-dev.p
 
 Ouvre deux fenêtres : API FastAPI avec rechargement, frontend Vite.
 - Frontend : <http://127.0.0.1:5173>
-- API : <http://127.0.0.1:8000/api/docs>
+- API : <http://127.0.0.1:8081/api/docs>
 
 ### Application locale
 
@@ -62,11 +62,11 @@ powershell -ExecutionPolicy Bypass -File C:\SI_PILOT\scripts\windows\start-app.p
 
 Un raccourci **SI PILOT** est créé sur le bureau. Il lance
 `scripts\windows\launch.ps1`, qui démarre PostgreSQL si nécessaire puis l'application. Si le
-port 8000 est déjà actif, il ouvre directement le navigateur. L'icône est
+port 8081 est déjà actif, il ouvre directement le navigateur. L'icône est
 `assets\si-pnfor-officiel.ico`.
 
 Compile le frontend si nécessaire, active `SERVE_FRONTEND=true`, puis sert l'application
-complète sur <http://127.0.0.1:8000>. C'est le mode recommandé pour l'usage quotidien.
+complète sur <http://127.0.0.1:8081>. C'est le mode recommandé pour l'usage quotidien.
 
 ### Assistant de première installation
 
@@ -93,7 +93,7 @@ Par défaut, l'application écoute sur `127.0.0.1` uniquement. Pour un accès de
 postes du Parc :
 
 1. modifier `start-app.ps1` pour utiliser `--host 0.0.0.0` ;
-2. autoriser le port 8000 dans le pare-feu Windows pour le réseau interne ;
+2. autoriser le port 8081 dans le pare-feu Windows pour le réseau interne ;
 3. placer un reverse proxy HTTPS (Caddy ou Nginx) devant l'application ;
 4. mettre `SECURE_COOKIES=true` dans `backend\.env` ;
 5. renseigner l'origine publique dans `CORS_ORIGINS`.
@@ -152,10 +152,10 @@ sans sauvegarde vérifiée.
 |---|---|---|
 | `PostgreSQL introuvable` | `.runtime` absent | Relancer `setup-windows.ps1` |
 | `connection refused` sur 5433 | PostgreSQL arrêté | `start-postgres.ps1` |
-| Frontend vide en mode 8000 | `dist` absent | `npm run build` ou `start-app.ps1` |
+| Frontend vide en mode 8081 | `dist` absent | `npm run build` ou `start-app.ps1` |
 | `401` au premier chargement | Pas de session | Se connecter sur `/login` |
 | `CSRF_INVALID` | Cookie CSRF absent ou expiré | Recharger la page, se reconnecter |
-| Port 8000 occupé | Ancienne instance | Arrêter le processus Uvicorn |
+| Port 8081 occupé | Ancienne instance | Arrêter le processus Uvicorn |
 | `npm` introuvable | PATH non rafraîchi | Rouvrir PowerShell |
 
 Journaux :

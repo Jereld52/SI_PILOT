@@ -2,7 +2,7 @@ param(
     [switch]$SkipBuild,
     [switch]$OpenBrowser,
     [string]$BindAddress = "127.0.0.1",
-    [int]$Port = 8000,
+    [int]$Port = 8081,
     [string]$PublicUrl = ""
 )
 

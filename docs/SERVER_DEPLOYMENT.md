@@ -14,7 +14,7 @@ Deux méthodes sont disponibles :
 Depuis le dossier SI PILOT, dans PowerShell :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\export-server-kit.ps1 -PublicUrl "http://NOM-DU-SERVEUR:8000"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\export-server-kit.ps1 -PublicUrl "http://NOM-DU-SERVEUR:8081"
 ```
 
 Le script :
@@ -52,17 +52,17 @@ initialise les référentiels. Le frontend déjà compilé est conservé, Node.j
 4. Démarrer une première fois :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\start-app.ps1 -BindAddress 0.0.0.0 -Port 8000 -PublicUrl "http://NOM-DU-SERVEUR:8000"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\start-app.ps1 -BindAddress 0.0.0.0 -Port 8081 -PublicUrl "http://NOM-DU-SERVEUR:8081"
 ```
 
-5. Ouvrir `http://NOM-DU-SERVEUR:8000`. Si la base est vide, créer le premier administrateur.
+5. Ouvrir `http://NOM-DU-SERVEUR:8081`. Si la base est vide, créer le premier administrateur.
 6. Aller dans **Administration → Sauvegarde** et restaurer `migration\si-pilot-backup.zip`.
 7. Se reconnecter avec un compte existant de l'ancienne installation.
 
 ### Installer le service de démarrage automatique
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -Port 8000 -PublicUrl "http://NOM-DU-SERVEUR:8000"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -Port 8081 -PublicUrl "http://NOM-DU-SERVEUR:8081"
 ```
 
 Cette commande :
@@ -81,7 +81,7 @@ C:\SI_PILOT\.runtime\server.log
 Pour retirer le service :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\uninstall-server.ps1 -Port 8000
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\uninstall-server.ps1 -Port 8081
 ```
 
 ## 3. Installation avec Docker
@@ -113,7 +113,7 @@ d'origine.
 ### Derrière HTTPS
 
 Placer le reverse proxy de l'établissement (IIS, Nginx, Caddy, HAProxy) devant le port 8080 ou
-8000, puis :
+8081, puis :
 
 ```env
 PUBLIC_BASE_URL=https://si-pilot.votre-domaine.interne
@@ -136,9 +136,9 @@ WEB_PORT=8080
 ## 4. Accès depuis le réseau
 
 - Créer un enregistrement DNS interne, par exemple `si-pilot.votre-domaine.interne`.
-- Autoriser le port choisi (8000 en natif, 8080 en Docker) entre les VLAN concernés.
+- Autoriser le port choisi (8081 en natif, 8080 en Docker) entre les VLAN concernés.
 - Vérifier que le pare-feu du serveur autorise le profil réseau utilisé (domaine/privé).
-- Tester depuis un autre poste : `http://NOM-DU-SERVEUR:8000/health`.
+- Tester depuis un autre poste : `http://NOM-DU-SERVEUR:8081/health`.
 
 ## 5. Sauvegardes et veille
 

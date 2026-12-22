@@ -1,5 +1,6 @@
 param(
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [int]$Port = 8081
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,7 +16,7 @@ function Write-LauncherLog([string]$Message) {
 
 function Test-SipilotReady {
     try {
-        $response = Invoke-WebRequest "http://127.0.0.1:8000/api/v1/health/ready" -UseBasicParsing -TimeoutSec 3
+        $response = Invoke-WebRequest "http://127.0.0.1:$Port/api/v1/health/ready" -UseBasicParsing -TimeoutSec 3
         return $response.StatusCode -eq 200
     }
     catch {
@@ -27,18 +28,18 @@ try {
     $Host.UI.RawUI.WindowTitle = "SI PILOT"
     Write-LauncherLog "Démarrage du lanceur."
 
-    $existing = Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+    $existing = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
     if ($existing) {
         if (Test-SipilotReady) {
-            Start-Process "http://127.0.0.1:8000"
+            Start-Process "http://127.0.0.1:$Port"
             Write-Host "SI PILOT est déjà démarré. Ouverture du navigateur..."
-            Write-LauncherLog "Instance saine détectée, ouverture du navigateur."
+            Write-LauncherLog "Instance saine détectée sur $Port, ouverture du navigateur."
             Start-Sleep -Seconds 2
             exit 0
         }
 
         Write-Host "Une ancienne instance ne répond pas. Arrêt en cours..."
-        Write-LauncherLog "Listener 8000 non sain, arrêt forcé."
+        Write-LauncherLog "Listener $Port non sain, arrêt forcé."
         $existing |
             Select-Object -ExpandProperty OwningProcess -Unique |
             ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
@@ -51,10 +52,10 @@ try {
     }
     Write-LauncherLog "Lancement de start-app.ps1 (SkipBuild=$SkipBuild)."
     if ($SkipBuild) {
-        & (Join-Path $PSScriptRoot "start-app.ps1") -OpenBrowser -SkipBuild
+        & (Join-Path $PSScriptRoot "start-app.ps1") -OpenBrowser -SkipBuild -Port $Port
     }
     else {
-        & (Join-Path $PSScriptRoot "start-app.ps1") -OpenBrowser
+        & (Join-Path $PSScriptRoot "start-app.ps1") -OpenBrowser -Port $Port
     }
     Write-LauncherLog "Arrêt de l'application."
 }

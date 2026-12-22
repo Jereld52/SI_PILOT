@@ -14,9 +14,9 @@ Depuis la racine :
 docker compose -f infra/compose.dev.yml up --build
 ```
 
-- API : <http://127.0.0.1:8000/api/docs>
+- API : <http://127.0.0.1:8081/api/docs>
 - PostgreSQL : `127.0.0.1:5433`
-- Frontend : lancer `npm run dev` dans `frontend` (Vite proxy vers 8000).
+- Frontend : lancer `npm run dev` dans `frontend` (Vite proxy vers 8081).
 
 Le fichier `backend/.env` doit exister. `DATABASE_URL` est surchargé par Compose pour pointer
 vers le service `db`.

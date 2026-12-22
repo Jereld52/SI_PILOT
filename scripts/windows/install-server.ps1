@@ -1,6 +1,6 @@
 param(
     [string]$BindAddress = "0.0.0.0",
-    [int]$Port = 8000,
+    [int]$Port = 8081,
     [string]$PublicUrl = "",
     [string]$TaskName = "SI PILOT",
     [string]$FirewallProfile = "Domain,Private",

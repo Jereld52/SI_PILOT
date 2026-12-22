@@ -144,7 +144,7 @@ $manifest = [ordered]@{
 }
 $manifest | ConvertTo-Json | Set-Content (Join-Path $stage "EXPORT_MANIFEST.json") -Encoding utf8
 
-$urlText = if ($PublicUrl) { $PublicUrl } else { "http://NOM-DU-SERVEUR:8000" }
+$urlText = if ($PublicUrl) { $PublicUrl } else { "http://NOM-DU-SERVEUR:8081" }
 $instructions = @'
 # Kit serveur SI PILOT
 
@@ -167,7 +167,7 @@ clés de chiffrement d'origine.
 ## 2. Démarrage
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\start-app.ps1 -BindAddress 0.0.0.0 -Port 8000 -PublicUrl "__URL__"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\start-app.ps1 -BindAddress 0.0.0.0 -Port 8081 -PublicUrl "__URL__"
 ```
 
 ## 3. Restauration des données
@@ -185,7 +185,7 @@ Si le kit ne contient pas de sauvegarde, créez-la depuis l'ancienne installatio
 Une fois l'application vérifiée :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -Port 8000 -PublicUrl "__URL__"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -Port 8081 -PublicUrl "__URL__"
 ```
 
 La tâche planifiée démarre SI PILOT au boot, redémarre en cas d'échec et ouvre le port
@@ -193,10 +193,10 @@ dans le pare-feu (profil domaine/privé).
 
 ## 5. HTTPS
 
-Pour HTTPS, placer un reverse proxy (IIS, Nginx, Caddy) devant le port 8000, puis :
+Pour HTTPS, placer un reverse proxy (IIS, Nginx, Caddy) devant le port 8081, puis :
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -BindAddress 127.0.0.1 -Port 8000 -PublicUrl "https://si-pilot.votre-domaine.interne"
+powershell -ExecutionPolicy Bypass -File .\scripts\windows\install-server.ps1 -BindAddress 127.0.0.1 -Port 8081 -PublicUrl "https://si-pilot.votre-domaine.interne"
 ```
 
 Ne pas exposer directement l'application sur Internet sans VPN ou reverse proxy TLS.

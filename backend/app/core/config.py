@@ -36,7 +36,7 @@ class Settings(BaseSettings):
 
     upload_dir: str = "./data/uploads"
     backup_dir: str = ".runtime/backups"
-    public_base_url: str = "http://127.0.0.1:8000"
+    public_base_url: str = "http://127.0.0.1:8081"
     max_upload_mb: int = 25
     log_level: str = "INFO"
     serve_frontend: bool = False

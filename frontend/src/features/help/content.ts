@@ -1544,7 +1544,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Copier le ZIP sur le serveur et l'extraire, par exemple dans C:\\SI_PILOT.",
         "Exécuter setup-windows.ps1 -SkipFrontend -SecretsFile .\\migration\\secrets.env en PowerShell administrateur.",
         "Démarrer l'application, créer le premier administrateur, puis restaurer migration\\si-pilot-backup.zip depuis Administration → Sauvegarde.",
-        "Installer le démarrage automatique avec install-server.ps1 -Port 8000 -PublicUrl http://NOM-DU-SERVEUR:8000.",
+        "Installer le démarrage automatique avec install-server.ps1 -Port 8081 -PublicUrl http://NOM-DU-SERVEUR:8081.",
       ]),
       list([
         "La tâche planifiée démarre SI PILOT au boot et le redémarre en cas d'arrêt.",
@@ -1631,7 +1631,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         [
           [
             "Application inaccessible",
-            "Serveur démarré, port 8000 accessible, PostgreSQL démarré, page /health.",
+            "Serveur démarré, port 8081 accessible, PostgreSQL démarré, page /health.",
           ],
           [
             "Connexion refusée",
