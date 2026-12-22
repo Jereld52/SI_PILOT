@@ -108,10 +108,19 @@ class FileDuplicateGroup(BaseModel):
     files: list[FileEntryRead] = Field(default_factory=list)
 
 
+class FileAnalysisFilterOptions(BaseModel):
+    roots: list[FileAnalysisRootStat] = Field(default_factory=list)
+    extensions: list[str] = Field(default_factory=list)
+    creators: list[str] = Field(default_factory=list)
+
+
 class FileAnalysisOverview(BaseModel):
     latest_scan: FileScanRead | None = None
     running_scan: FileScanRead | None = None
     evolution: list[FileAnalysisEvolutionPoint] = Field(default_factory=list)
+    filter_options: FileAnalysisFilterOptions = Field(
+        default_factory=FileAnalysisFilterOptions
+    )
     extensions: list[FileAnalysisBucket] = Field(default_factory=list)
     creators: list[FileAnalysisBucket] = Field(default_factory=list)
     unknown_creator_files: int = 0

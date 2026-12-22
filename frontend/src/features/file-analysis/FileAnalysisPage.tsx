@@ -1,10 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpCircle,
   CalendarClock,
   ChevronRight,
   Clock,
   Copy,
+  Download,
+  FileSpreadsheet,
+  FileText,
   Files,
   FolderSearch,
   HardDrive,
@@ -30,6 +33,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
@@ -133,6 +142,8 @@ export function FileAnalysisPage() {
   const queryClient = useQueryClient();
   const canScan = hasPermission("infrastructure.update");
   const canConfigure = hasPermission("admin.settings.manage");
+  const canExport =
+    hasPermission("exports.run") && hasPermission("infrastructure.read");
   const now = useNow(1000);
 
   const [search, setSearch] = useState("");
@@ -156,9 +167,38 @@ export function FileAnalysisPage() {
     setPage(1);
   }, [debouncedSearch, rootFilter, folderFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
 
+  const analysisFilters = useMemo(
+    () => ({
+      root: rootFilter || undefined,
+      folder: folderFilter || undefined,
+      extension: extensionFilter || undefined,
+      creator: creatorFilter || undefined,
+      unused_only: unusedOnly ? "true" : undefined,
+      q: debouncedSearch || undefined,
+    }),
+    [rootFilter, folderFilter, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
+  );
+  const treeFilters = useMemo(
+    () => ({
+      root: rootFilter || undefined,
+      extension: extensionFilter || undefined,
+      creator: creatorFilter || undefined,
+      unused_only: unusedOnly ? "true" : undefined,
+      q: debouncedSearch || undefined,
+    }),
+    [rootFilter, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
+  );
+  const hasActiveFilters = Boolean(
+    rootFilter || folderFilter || extensionFilter || creatorFilter || unusedOnly || debouncedSearch,
+  );
+  const exportUrl = (format: "xlsx" | "pdf") =>
+    `/api/v1/exports/file-analysis${buildQuery({ ...analysisFilters, format })}`;
+
   const overviewQuery = useQuery({
-    queryKey: ["file-analysis", "overview"],
-    queryFn: () => apiFetch<FileAnalysisOverview>("/file-analysis/overview"),
+    queryKey: ["file-analysis", "overview", analysisFilters],
+    queryFn: () =>
+      apiFetch<FileAnalysisOverview>(`/file-analysis/overview${buildQuery(analysisFilters)}`),
+    placeholderData: keepPreviousData,
     refetchInterval: 30_000,
   });
   const statusQuery = useQuery({
@@ -167,8 +207,9 @@ export function FileAnalysisPage() {
     refetchInterval: 4_000,
   });
   const treeQuery = useQuery({
-    queryKey: ["file-analysis", "tree"],
-    queryFn: () => apiFetch<FileAnalysisTree>("/file-analysis/tree"),
+    queryKey: ["file-analysis", "tree", treeFilters],
+    queryFn: () => apiFetch<FileAnalysisTree>(`/file-analysis/tree${buildQuery(treeFilters)}`),
+    placeholderData: keepPreviousData,
     enabled: Boolean(overviewQuery.data?.latest_scan),
   });
 
@@ -213,12 +254,16 @@ export function FileAnalysisPage() {
           page_size: pageSize,
         })}`,
       ),
+    placeholderData: keepPreviousData,
     enabled: Boolean(latest),
   });
 
   const extraDuplicatesQuery = useQuery({
-    queryKey: ["file-analysis", "duplicates"],
-    queryFn: () => apiFetch<FileDuplicateGroup[]>("/file-analysis/duplicates?limit=50"),
+    queryKey: ["file-analysis", "duplicates", analysisFilters],
+    queryFn: () =>
+      apiFetch<FileDuplicateGroup[]>(
+        `/file-analysis/duplicates${buildQuery({ ...analysisFilters, limit: 50 })}`,
+      ),
     enabled: showAllDuplicates && Boolean(latest),
   });
 
@@ -242,6 +287,10 @@ export function FileAnalysisPage() {
     () => (showAllDuplicates ? extraDuplicatesQuery.data ?? overview?.duplicate_groups ?? [] : overview?.duplicate_groups ?? []),
     [showAllDuplicates, extraDuplicatesQuery.data, overview],
   );
+  const filterOptions = overview?.filter_options;
+  const rootOptions = filterOptions?.roots ?? latest?.roots ?? [];
+  const extensionOptions = filterOptions?.extensions ?? [];
+  const creatorOptions = filterOptions?.creators ?? [];
 
   const elapsedSeconds = runningScan
     ? Math.max(0, Math.floor((now.getTime() - new Date(runningScan.started_at).getTime()) / 1000))
@@ -280,6 +329,26 @@ export function FileAnalysisPage() {
         <RefreshCw className="h-3.5 w-3.5" />
         Actualiser
       </Button>
+      {canExport ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="secondary" size="sm" disabled={!latest}>
+              <Download className="h-3.5 w-3.5" />
+              Exporter
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => window.open(exportUrl("xlsx"), "_blank")}>
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Excel — vue filtrée (XLSX)
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => window.open(exportUrl("pdf"), "_blank")}>
+              <FileText className="h-3.5 w-3.5" />
+              Synthèse PDF — vue filtrée
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
       {canScan ? (
         <Button size="sm" loading={starting || Boolean(runningScan)} onClick={() => void startScan()}>
           <FolderSearch className="h-3.5 w-3.5" />
@@ -368,6 +437,52 @@ export function FileAnalysisPage() {
 
           {latest ? (
             <>
+              {hasActiveFilters ? (
+                <Card className="border-warning/30 bg-warning/[0.06] p-3">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+                    <Badge tone="warning">Filtres actifs</Badge>
+                    <span className="min-w-0">
+                      Les indicateurs, tableaux et exports portent sur la sélection :{" "}
+                      <span className="text-foreground">
+                        {[
+                          rootFilter ? `lecteur ${rootFilter}` : null,
+                          folderFilter ? `dossier ${folderFilter}` : null,
+                          extensionFilter
+                            ? `extension ${
+                                extensionFilter === "__none__"
+                                  ? "(sans extension)"
+                                  : `.${extensionFilter}`
+                              }`
+                            : null,
+                          creatorFilter ? `créateur ${creatorFilter}` : null,
+                          unusedOnly ? "fichiers inactifs" : null,
+                          debouncedSearch ? `recherche « ${debouncedSearch} »` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="ml-auto"
+                      onClick={() => {
+                        setSearch("");
+                        setDebouncedSearch("");
+                        setRootFilter("");
+                        setFolderFilter("");
+                        setExtensionFilter("");
+                        setCreatorFilter("");
+                        setUnusedOnly(false);
+                        setPage(1);
+                      }}
+                    >
+                      Réinitialiser les filtres
+                    </Button>
+                  </div>
+                </Card>
+              ) : null}
+
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <Card className="p-4">
                   <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
@@ -848,7 +963,7 @@ export function FileAnalysisPage() {
                       className="md:w-48"
                     >
                       <option value="">Tous les lecteurs</option>
-                      {latest.roots.map((root) => (
+                      {rootOptions.map((root) => (
                         <option key={root.label} value={root.label}>
                           {root.label}
                         </option>
@@ -861,9 +976,12 @@ export function FileAnalysisPage() {
                       className="md:w-36"
                     >
                       <option value="">Toutes extensions</option>
-                      {overview.extensions.map((item) => (
-                        <option key={item.key} value={item.key === "(sans extension)" ? "__none__" : item.key}>
-                          {item.key === "(sans extension)" ? item.key : `.${item.key}`}
+                      {extensionOptions.map((extension) => (
+                        <option
+                          key={extension || "__none__"}
+                          value={extension === "" ? "__none__" : extension}
+                        >
+                          {extension === "" ? "(sans extension)" : `.${extension}`}
                         </option>
                       ))}
                     </Select>
@@ -874,9 +992,9 @@ export function FileAnalysisPage() {
                       className="md:w-44"
                     >
                       <option value="">Tous les créateurs</option>
-                      {overview.creators.map((item) => (
-                        <option key={item.key} value={item.key}>
-                          {item.key}
+                      {creatorOptions.map((creator) => (
+                        <option key={creator} value={creator}>
+                          {creator}
                         </option>
                       ))}
                     </Select>

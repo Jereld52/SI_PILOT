@@ -884,10 +884,17 @@ export interface FileDuplicateGroup {
   files: FileEntry[];
 }
 
+export interface FileAnalysisFilterOptions {
+  roots: FileAnalysisRootStat[];
+  extensions: string[];
+  creators: string[];
+}
+
 export interface FileAnalysisOverview {
   latest_scan: FileScan | null;
   running_scan: FileScan | null;
   evolution: FileAnalysisEvolutionPoint[];
+  filter_options: FileAnalysisFilterOptions;
   extensions: FileAnalysisBucket[];
   creators: FileAnalysisBucket[];
   unknown_creator_files: number;

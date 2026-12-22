@@ -1406,8 +1406,10 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Doublons : groupes de fichiers au contenu identique (SHA-256) et espace récupérable.",
         "Fichiers inactifs : aucun changement depuis le nombre de mois configuré.",
         "Auteurs : créateurs issus des métadonnées Office (Word, Excel, PowerPoint).",
-        "Arborescence des dossiers : taille, part en pourcentage, dépliage et navigation par clic pour filtrer les fichiers.",
-        "Explorateur : recherche, filtres par lecteur, extension et créateur, tri et pagination.",
+        "Arborescence des dossiers : taille, part en pourcentage, dépliage et navigation par clic pour filtrer les fichiers et les tableaux.",
+        "Explorateur : recherche, filtres par lecteur, dossier, extension et créateur, tri et pagination.",
+        "Les filtres (lecteur, dossier, extension, créateur, inactifs, recherche) s'appliquent aux indicateurs, tableaux et à l'export.",
+        "Export Excel ou PDF de la vue filtrée : synthèse, arborescence, auteurs, extensions, plus gros fichiers, doublons, fichiers et historique.",
       ]),
       note(
         "warning",

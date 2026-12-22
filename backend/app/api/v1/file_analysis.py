@@ -25,10 +25,24 @@ admin_router = APIRouter(
 
 @router.get("/overview", response_model=FileAnalysisOverview)
 def overview(
+    root: str | None = Query(None, max_length=180),
+    folder: str | None = Query(None, max_length=1000),
+    extension: str | None = Query(None, max_length=30),
+    creator: str | None = Query(None, max_length=255),
+    unused_only: bool = Query(False),
+    q: str | None = Query(None, max_length=200),
     _: User = Depends(require_permission("infrastructure.read")),
     db: Session = Depends(get_db),
 ) -> FileAnalysisOverview:
-    return file_analysis_service.get_overview(db)
+    return file_analysis_service.get_overview(
+        db,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
 
 
 @router.get("/status", response_model=FileAnalysisStatus)
@@ -79,19 +93,47 @@ def files(
 @router.get("/duplicates", response_model=list[FileDuplicateGroup])
 def duplicates(
     limit: int = Query(50, ge=1, le=200),
+    root: str | None = Query(None, max_length=180),
+    folder: str | None = Query(None, max_length=1000),
+    extension: str | None = Query(None, max_length=30),
+    creator: str | None = Query(None, max_length=255),
+    unused_only: bool = Query(False),
+    q: str | None = Query(None, max_length=200),
     _: User = Depends(require_permission("infrastructure.read")),
     db: Session = Depends(get_db),
 ) -> list[FileDuplicateGroup]:
-    return file_analysis_service.list_duplicate_groups(db, limit_groups=limit)
+    return file_analysis_service.list_duplicate_groups(
+        db,
+        limit_groups=limit,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
 
 
 @router.get("/tree", response_model=FileAnalysisTree)
 def tree(
     root: str | None = Query(None, max_length=180),
+    folder: str | None = Query(None, max_length=1000),
+    extension: str | None = Query(None, max_length=30),
+    creator: str | None = Query(None, max_length=255),
+    unused_only: bool = Query(False),
+    q: str | None = Query(None, max_length=200),
     _: User = Depends(require_permission("infrastructure.read")),
     db: Session = Depends(get_db),
 ) -> FileAnalysisTree:
-    return file_analysis_service.get_tree(db, root=root)
+    return file_analysis_service.get_tree(
+        db,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
 
 
 @admin_router.get("/config", response_model=FileAnalysisConfigRead)

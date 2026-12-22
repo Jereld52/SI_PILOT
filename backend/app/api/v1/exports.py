@@ -13,6 +13,7 @@ from app.db.session import get_db
 from app.exports import assets as assets_export
 from app.exports import commercial as commercial_export
 from app.exports import custom as custom_export
+from app.exports import file_analysis as file_analysis_export
 from app.exports import infrastructure as infrastructure_export
 from app.exports import mobile as mobile_export
 from app.exports import operations as operations_export
@@ -35,6 +36,7 @@ from app.models.tickets import Ticket
 from app.services import (
     assets_service,
     branding_service,
+    file_analysis_service,
     mobile_service,
     rgpd_service,
     statistics_service,
@@ -280,6 +282,142 @@ def export_statistics(
             "Content-Disposition": (
                 f'attachment; filename="statistiques-{overview.start.isoformat()}-'
                 f'{overview.end.isoformat()}-{granularity}.{format}"'
+            )
+        },
+    )
+
+
+@router.get("/file-analysis")
+def export_file_analysis(
+    request: Request,
+    format: Literal["xlsx", "pdf"] = Query("xlsx"),
+    root: str | None = Query(None, max_length=180),
+    folder: str | None = Query(None, max_length=1000),
+    extension: str | None = Query(None, max_length=30),
+    creator: str | None = Query(None, max_length=255),
+    unused_only: bool = Query(False),
+    q: str | None = Query(None, max_length=200),
+    actor: User = Depends(require_permission("exports.run")),
+    db: Session = Depends(get_db),
+):
+    if not has_permission(actor, "infrastructure.read"):
+        raise PermissionDeniedError(
+            "Vous ne pouvez pas exporter l'analyse des fichiers."
+        )
+    overview = file_analysis_service.get_overview(
+        db,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
+    if overview.latest_scan is None:
+        raise ValidationAppError(
+            "Aucune analyse des fichiers disponible à exporter."
+        )
+    tree = file_analysis_service.get_tree(
+        db,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
+    extensions, creators, unknown_files, unknown_size = (
+        file_analysis_service.list_analysis_buckets(
+            db,
+            root=root,
+            folder=folder,
+            extension=extension,
+            creator=creator,
+            unused_only=unused_only,
+            q=q,
+        )
+    )
+    files_total, files = file_analysis_service.list_files_for_export(
+        db,
+        q=q,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        limit=file_analysis_export.EXPORT_FILES_LIMIT,
+    )
+    filters: list[tuple[str, str]] = []
+    if root:
+        filters.append(("Lecteur", root))
+    if folder:
+        filters.append(("Dossier", folder))
+    if extension:
+        filters.append(
+            (
+                "Extension",
+                "(sans extension)"
+                if extension == "__none__"
+                else f".{extension.lstrip('.').lower()}",
+            )
+        )
+    if creator:
+        filters.append(("Créateur / agent", creator))
+    if unused_only:
+        filters.append(
+            (
+                "Fichiers inactifs",
+                f"plus de {overview.unused_threshold_months} mois",
+            )
+        )
+    if q and q.strip():
+        filters.append(("Recherche", q.strip()))
+    data = file_analysis_export.FileAnalysisExportData(
+        overview=overview,
+        tree=tree,
+        creators=creators,
+        extensions=extensions,
+        unknown_creator_files=unknown_files,
+        unknown_creator_size=unknown_size,
+        files=files,
+        files_total=files_total,
+        filters=filters,
+    )
+    content = (
+        file_analysis_export.file_analysis_xlsx(data)
+        if format == "xlsx"
+        else file_analysis_export.file_analysis_pdf(
+            data, branding=branding_service.get_pdf_branding(db)
+        )
+    )
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if format == "xlsx"
+        else "application/pdf"
+    )
+    write_audit(
+        db,
+        module="exports",
+        action="file_analysis_exported",
+        actor=actor,
+        entity_type="export",
+        entity_label=f"file_analysis.{format}",
+        after={
+            "format": format,
+            "files_total": files_total,
+            "exported_files": len(files),
+            "filters": dict(filters),
+            "filtered": bool(filters),
+        },
+        request=request,
+    )
+    db.commit()
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{_filename("analyse-fichiers", format)}"'
             )
         },
     )

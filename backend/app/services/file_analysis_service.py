@@ -25,6 +25,7 @@ from app.schemas.file_analysis import (
     FileAnalysisConfigRead,
     FileAnalysisConfigUpdate,
     FileAnalysisEvolutionPoint,
+    FileAnalysisFilterOptions,
     FileAnalysisOverview,
     FileAnalysisRoot,
     FileAnalysisRootStat,
@@ -514,6 +515,54 @@ def _entry_read(entry: FileEntry) -> FileEntryRead:
     )
 
 
+def _unused_condition(db: Session) -> Any:
+    cutoff = _months_ago(datetime.now(UTC), get_config(db).unused_months)
+    return FileEntry.file_modified_at.is_not(None) & (
+        FileEntry.file_modified_at < cutoff
+    )
+
+
+def _entry_filters(
+    db: Session,
+    scan_id: Any,
+    *,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    q: str | None = None,
+) -> list[Any]:
+    filters: list[Any] = [FileEntry.scan_id == scan_id]
+    term = (q or "").strip()
+    if term:
+        pattern = f"%{term}%"
+        filters.append(
+            or_(FileEntry.name.ilike(pattern), FileEntry.path.ilike(pattern))
+        )
+    if root:
+        filters.append(FileEntry.root_label == root)
+    if folder:
+        db_folder = folder.replace("/", "\\").strip("\\")
+        if db_folder:
+            filters.append(
+                or_(
+                    FileEntry.folder == db_folder,
+                    FileEntry.folder.startswith(f"{db_folder}\\", autoescape=True),
+                )
+            )
+    if extension:
+        filters.append(
+            FileEntry.extension
+            == ("" if extension == "__none__" else extension.lower())
+        )
+    if creator:
+        filters.append(FileEntry.creator == creator)
+    if unused_only:
+        filters.append(_unused_condition(db))
+    return filters
+
+
 def _running_scan(db: Session) -> FileScan | None:
     return db.scalar(
         select(FileScan)
@@ -721,11 +770,11 @@ def _run_scan(scan_id: Any) -> None:
 
 
 def _duplicate_groups(
-    db: Session, scan_id: Any, *, limit_groups: int = 8
+    db: Session, filters: list[Any], *, limit_groups: int = 8
 ) -> list[FileDuplicateGroup]:
     rows = db.execute(
         select(FileEntry.hash, func.count(), func.sum(FileEntry.size))
-        .where(FileEntry.scan_id == scan_id, FileEntry.hash.is_not(None))
+        .where(*filters, FileEntry.hash.is_not(None))
         .group_by(FileEntry.hash)
         .having(func.count() > 1)
         .order_by((func.sum(FileEntry.size) - func.max(FileEntry.size)).desc())
@@ -736,7 +785,7 @@ def _duplicate_groups(
         return []
     entries = db.scalars(
         select(FileEntry)
-        .where(FileEntry.scan_id == scan_id, FileEntry.hash.in_(hashes))
+        .where(*filters, FileEntry.hash.in_(hashes))
         .order_by(FileEntry.size.desc(), FileEntry.name.asc())
     ).all()
     grouped: dict[str, list[FileEntry]] = {}
@@ -761,15 +810,84 @@ def _duplicate_groups(
 
 
 def list_duplicate_groups(
-    db: Session, *, limit_groups: int = 50
+    db: Session,
+    *,
+    limit_groups: int = 50,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    q: str | None = None,
 ) -> list[FileDuplicateGroup]:
     scan = _latest_scan(db)
     if scan is None:
         return []
-    return _duplicate_groups(db, scan.id, limit_groups=limit_groups)
+    filters = _entry_filters(
+        db,
+        scan.id,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
+    return _duplicate_groups(db, filters, limit_groups=limit_groups)
 
 
-def get_overview(db: Session) -> FileAnalysisOverview:
+def _fetch_buckets(
+    db: Session, filters: list[Any], *, limit: int
+) -> tuple[list[FileAnalysisBucket], list[FileAnalysisBucket], int, int]:
+    extensions = [
+        FileAnalysisBucket(
+            key=str(row[0] or "(sans extension)"),
+            files=int(row[1]),
+            size=int(row[2] or 0),
+        )
+        for row in db.execute(
+            select(FileEntry.extension, func.count(), func.sum(FileEntry.size))
+            .where(*filters)
+            .group_by(FileEntry.extension)
+            .order_by(func.sum(FileEntry.size).desc())
+            .limit(limit)
+        ).all()
+    ]
+    creators = [
+        FileAnalysisBucket(
+            key=str(row[0]), files=int(row[1]), size=int(row[2] or 0)
+        )
+        for row in db.execute(
+            select(FileEntry.creator, func.count(), func.sum(FileEntry.size))
+            .where(
+                *filters,
+                FileEntry.creator.is_not(None),
+                FileEntry.creator != "",
+            )
+            .group_by(FileEntry.creator)
+            .order_by(func.sum(FileEntry.size).desc())
+            .limit(limit)
+        ).all()
+    ]
+    unknown = db.execute(
+        select(func.count(), func.coalesce(func.sum(FileEntry.size), 0)).where(
+            *filters,
+            or_(FileEntry.creator.is_(None), FileEntry.creator == ""),
+        )
+    ).one()
+    return extensions, creators, int(unknown[0] or 0), int(unknown[1] or 0)
+
+
+def get_overview(
+    db: Session,
+    *,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    q: str | None = None,
+) -> FileAnalysisOverview:
     config = get_config(db)
     running = _running_scan(db)
     latest = _latest_scan(db)
@@ -800,53 +918,127 @@ def get_overview(db: Session) -> FileAnalysisOverview:
     if latest is None:
         return overview
 
-    overview.roots = _scan_read(latest).roots
-    overview.unused_files = latest.unused_files
-    overview.unused_size = latest.unused_size
-    overview.duplicate_waste_size = latest.duplicate_waste_size
+    scan_read = _scan_read(latest)
+    base_filters: list[Any] = [FileEntry.scan_id == latest.id]
+    overview.filter_options = FileAnalysisFilterOptions(
+        roots=scan_read.roots,
+        extensions=[
+            str(row[0])
+            for row in db.execute(
+                select(FileEntry.extension)
+                .where(*base_filters)
+                .distinct()
+                .order_by(FileEntry.extension)
+            ).all()
+        ],
+        creators=sorted(
+            [
+                str(row[0])
+                for row in db.execute(
+                    select(FileEntry.creator)
+                    .where(
+                        *base_filters,
+                        FileEntry.creator.is_not(None),
+                        FileEntry.creator != "",
+                    )
+                    .distinct()
+                ).all()
+            ],
+            key=lambda value: (value.casefold(), value),
+        ),
+    )
 
-    overview.extensions = [
-        FileAnalysisBucket(key=str(row[0] or "(sans extension)"), files=int(row[1]), size=int(row[2] or 0))
-        for row in db.execute(
-            select(FileEntry.extension, func.count(), func.sum(FileEntry.size))
-            .where(FileEntry.scan_id == latest.id)
-            .group_by(FileEntry.extension)
-            .order_by(func.sum(FileEntry.size).desc())
-            .limit(12)
-        ).all()
-    ]
-    overview.creators = [
-        FileAnalysisBucket(key=str(row[0]), files=int(row[1]), size=int(row[2] or 0))
-        for row in db.execute(
-            select(FileEntry.creator, func.count(), func.sum(FileEntry.size))
-            .where(
-                FileEntry.scan_id == latest.id,
-                FileEntry.creator.is_not(None),
-                FileEntry.creator != "",
-            )
-            .group_by(FileEntry.creator)
-            .order_by(func.sum(FileEntry.size).desc())
-            .limit(12)
-        ).all()
-    ]
-    unknown = db.execute(
+    filters = _entry_filters(
+        db,
+        latest.id,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
+    totals = db.execute(
+        select(func.count(), func.coalesce(func.sum(FileEntry.size), 0)).where(*filters)
+    ).one()
+    total_files = int(totals[0] or 0)
+    total_size = int(totals[1] or 0)
+    duplicate_rows = db.execute(
+        select(
+            FileEntry.hash,
+            func.sum(FileEntry.size) - func.max(FileEntry.size),
+        )
+        .where(*filters, FileEntry.hash.is_not(None))
+        .group_by(FileEntry.hash)
+        .having(func.count() > 1)
+    ).all()
+    duplicate_groups = len(duplicate_rows)
+    duplicate_waste = int(sum(int(row[1] or 0) for row in duplicate_rows))
+    unused_row = db.execute(
         select(func.count(), func.coalesce(func.sum(FileEntry.size), 0)).where(
-            FileEntry.scan_id == latest.id,
-            or_(FileEntry.creator.is_(None), FileEntry.creator == ""),
+            *filters, _unused_condition(db)
         )
     ).one()
-    overview.unknown_creator_files = int(unknown[0] or 0)
-    overview.unknown_creator_size = int(unknown[1] or 0)
+    unused_files = int(unused_row[0] or 0)
+    unused_size = int(unused_row[1] or 0)
+
+    latest_read = scan_read
+    latest_read.total_files = total_files
+    latest_read.total_size = total_size
+    latest_read.duplicate_groups = duplicate_groups
+    latest_read.duplicate_waste_size = duplicate_waste
+    latest_read.unused_files = unused_files
+    latest_read.unused_size = unused_size
+    overview.latest_scan = latest_read
+    overview.roots = scan_read.roots
+    overview.unused_files = unused_files
+    overview.unused_size = unused_size
+    overview.duplicate_waste_size = duplicate_waste
+
+    extensions, creators, unknown_files, unknown_size = _fetch_buckets(
+        db, filters, limit=12
+    )
+    overview.extensions = extensions
+    overview.creators = creators
+    overview.unknown_creator_files = unknown_files
+    overview.unknown_creator_size = unknown_size
 
     largest = db.scalars(
         select(FileEntry)
-        .where(FileEntry.scan_id == latest.id)
+        .where(*filters)
         .order_by(FileEntry.size.desc(), FileEntry.name.asc())
         .limit(10)
     ).all()
     overview.largest_files = [_entry_read(entry) for entry in largest]
-    overview.duplicate_groups = _duplicate_groups(db, latest.id, limit_groups=8)
+    overview.duplicate_groups = _duplicate_groups(db, filters, limit_groups=8)
     return overview
+
+
+def list_analysis_buckets(
+    db: Session,
+    *,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    q: str | None = None,
+    limit: int = 200,
+) -> tuple[list[FileAnalysisBucket], list[FileAnalysisBucket], int, int]:
+    scan = _latest_scan(db)
+    if scan is None:
+        return [], [], 0, 0
+    filters = _entry_filters(
+        db,
+        scan.id,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
+    return _fetch_buckets(db, filters, limit=limit)
 
 
 def _tree_from_folders(
@@ -935,10 +1127,29 @@ def _tree_from_folders(
     )
 
 
-def get_tree(db: Session, *, root: str | None = None) -> FileAnalysisTree:
+def get_tree(
+    db: Session,
+    *,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    q: str | None = None,
+) -> FileAnalysisTree:
     scan = _latest_scan(db)
     if scan is None:
         return FileAnalysisTree()
+    filters = _entry_filters(
+        db,
+        scan.id,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+        q=q,
+    )
     rows = db.execute(
         select(
             FileEntry.root_label,
@@ -946,7 +1157,7 @@ def get_tree(db: Session, *, root: str | None = None) -> FileAnalysisTree:
             func.count(),
             func.sum(FileEntry.size),
         )
-        .where(FileEntry.scan_id == scan.id)
+        .where(*filters)
         .group_by(FileEntry.root_label, FileEntry.folder)
     ).all()
     aggregates: dict[str, dict[str, tuple[int, int]]] = {}
@@ -978,7 +1189,9 @@ def get_tree(db: Session, *, root: str | None = None) -> FileAnalysisTree:
         roots.append(tree)
     roots.sort(key=lambda item: (-item.size, item.label.lower()))
     return FileAnalysisTree(
-        total_size=global_total, total_files=scan.total_files, roots=roots
+        total_size=global_total,
+        total_files=sum(root.files for root in roots),
+        roots=roots,
     )
 
 
@@ -998,45 +1211,17 @@ def list_files(
     scan = _latest_scan(db)
     if scan is None:
         return FileEntryPage(total=0, page=page, page_size=page_size, rows=[])
-    config = get_config(db)
-    filters: list[Any] = [FileEntry.scan_id == scan.id]
-    term = (q or "").strip()
-    if term:
-        pattern = f"%{term}%"
-        filters.append(or_(FileEntry.name.ilike(pattern), FileEntry.path.ilike(pattern)))
-    if root:
-        filters.append(FileEntry.root_label == root)
-    if folder:
-        db_folder = folder.replace("/", "\\").strip("\\")
-        if db_folder:
-            filters.append(
-                or_(
-                    FileEntry.folder == db_folder,
-                    FileEntry.folder.startswith(f"{db_folder}\\", autoescape=True),
-                )
-            )
-    if extension:
-        filters.append(
-            FileEntry.extension
-            == ("" if extension == "__none__" else extension.lower())
-        )
-    if creator:
-        filters.append(FileEntry.creator == creator)
-    if unused_only:
-        cutoff = _months_ago(datetime.now(UTC), config.unused_months)
-        filters.append(
-            FileEntry.file_modified_at.is_not(None)
-            & (FileEntry.file_modified_at < cutoff)
-        )
-    order_map: dict[str, tuple[Any, ...]] = {
-        "size_desc": (FileEntry.size.desc(), FileEntry.name.asc()),
-        "size_asc": (FileEntry.size.asc(), FileEntry.name.asc()),
-        "modified_desc": (FileEntry.file_modified_at.desc().nullslast(), FileEntry.name.asc()),
-        "modified_asc": (FileEntry.file_modified_at.asc().nullslast(), FileEntry.name.asc()),
-        "name_asc": (FileEntry.name.asc(),),
-    }
-    order_by = order_map.get(sort, (FileEntry.size.desc(), FileEntry.name.asc()))
-
+    filters = _entry_filters(
+        db,
+        scan.id,
+        q=q,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+    )
+    order_by = _order_columns(sort)
     total = int(
         db.scalar(select(func.count()).select_from(FileEntry).where(*filters)) or 0
     )
@@ -1055,6 +1240,54 @@ def list_files(
         page_size=page_size,
         rows=[_entry_read(entry) for entry in rows],
     )
+
+
+def _order_columns(sort: str) -> tuple[Any, ...]:
+    order_map: dict[str, tuple[Any, ...]] = {
+        "size_desc": (FileEntry.size.desc(), FileEntry.name.asc()),
+        "size_asc": (FileEntry.size.asc(), FileEntry.name.asc()),
+        "modified_desc": (FileEntry.file_modified_at.desc().nullslast(), FileEntry.name.asc()),
+        "modified_asc": (FileEntry.file_modified_at.asc().nullslast(), FileEntry.name.asc()),
+        "name_asc": (FileEntry.name.asc(),),
+    }
+    return order_map.get(sort, (FileEntry.size.desc(), FileEntry.name.asc()))
+
+
+def list_files_for_export(
+    db: Session,
+    *,
+    q: str | None = None,
+    root: str | None = None,
+    folder: str | None = None,
+    extension: str | None = None,
+    creator: str | None = None,
+    unused_only: bool = False,
+    sort: str = "size_desc",
+    limit: int = 20000,
+) -> tuple[int, list[FileEntryRead]]:
+    scan = _latest_scan(db)
+    if scan is None:
+        return 0, []
+    filters = _entry_filters(
+        db,
+        scan.id,
+        q=q,
+        root=root,
+        folder=folder,
+        extension=extension,
+        creator=creator,
+        unused_only=unused_only,
+    )
+    total = int(
+        db.scalar(select(func.count()).select_from(FileEntry).where(*filters)) or 0
+    )
+    rows = db.scalars(
+        select(FileEntry)
+        .where(*filters)
+        .order_by(*_order_columns(sort))
+        .limit(max(1, limit))
+    ).all()
+    return total, [_entry_read(entry) for entry in rows]
 
 
 def get_scan_status(db: Session) -> FileAnalysisStatus:

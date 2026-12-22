@@ -134,3 +134,159 @@ def test_tree_from_folders_aggregates_children():
     assert rh.percent == 70.0
     paie = next(child for child in rh.children if child.name == "Paie")
     assert paie.size == 50
+
+
+def test_file_analysis_filters_tree_and_exports(admin_client):
+    import io
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    from app.db.session import SessionLocal
+    from app.models.file_analysis import FileEntry, FileScan
+    from openpyxl import load_workbook
+    from sqlalchemy import delete
+
+    client, _ = admin_client
+    now = datetime.now(UTC)
+    old = now - timedelta(days=900)
+    with SessionLocal() as db:
+        scan = FileScan(
+            status="success",
+            started_at=now,
+            finished_at=now,
+            duration_seconds=4,
+            total_files=3,
+            total_size=700,
+            duplicate_groups=1,
+            duplicate_waste_size=300,
+            unused_files=1,
+            unused_size=100,
+            progress_phase="done",
+            roots_json=json.dumps(
+                [
+                    {
+                        "label": "QA Partage",
+                        "path": "\\\\srv\\qa",
+                        "ok": True,
+                        "files": 3,
+                        "error": None,
+                    }
+                ]
+            ),
+        )
+        db.add(scan)
+        db.flush()
+        scan_id = scan.id
+        entries = [
+            FileEntry(
+                scan_id=scan_id,
+                root_label="QA Partage",
+                root_path="\\\\srv\\qa",
+                path="\\\\srv\\qa\\Documents\\RH\\contrat.docx",
+                folder="Documents\\RH",
+                name="contrat.docx",
+                extension="docx",
+                size=300,
+                file_modified_at=now,
+                creator="Claire Dupont",
+                hash="hash-qa-1",
+            ),
+            FileEntry(
+                scan_id=scan_id,
+                root_label="QA Partage",
+                root_path="\\\\srv\\qa",
+                path="\\\\srv\\qa\\Documents\\RH\\copie.docx",
+                folder="Documents\\RH",
+                name="copie.docx",
+                extension="docx",
+                size=300,
+                file_modified_at=now,
+                creator="Claire Dupont",
+                hash="hash-qa-1",
+            ),
+            FileEntry(
+                scan_id=scan_id,
+                root_label="QA Partage",
+                root_path="\\\\srv\\qa",
+                path="\\\\srv\\qa\\Images\\photo.jpg",
+                folder="Images",
+                name="photo.jpg",
+                extension="jpg",
+                size=100,
+                file_modified_at=old,
+                creator="Bruno Leroy",
+                hash=None,
+            ),
+        ]
+        db.add_all(entries)
+        db.commit()
+
+    try:
+        filtered = client.get(
+            "/api/v1/file-analysis/overview",
+            params={"creator": "Claire Dupont", "folder": "Documents/RH"},
+        )
+        assert filtered.status_code == 200, filtered.text
+        body = filtered.json()
+        assert body["latest_scan"]["total_files"] == 2
+        assert body["latest_scan"]["total_size"] == 600
+        assert body["latest_scan"]["duplicate_groups"] == 1
+        assert body["latest_scan"]["duplicate_waste_size"] == 300
+        assert body["latest_scan"]["unused_files"] == 0
+        assert [item["key"] for item in body["creators"]] == ["Claire Dupont"]
+        assert [item["key"] for item in body["extensions"]] == ["docx"]
+        assert "Bruno Leroy" in body["filter_options"]["creators"]
+        assert body["filter_options"]["extensions"] == ["docx", "jpg"]
+
+        unused = client.get(
+            "/api/v1/file-analysis/overview", params={"unused_only": "true"}
+        )
+        assert unused.status_code == 200, unused.text
+        unused_body = unused.json()
+        assert unused_body["latest_scan"]["total_files"] == 1
+        assert [item["key"] for item in unused_body["creators"]] == ["Bruno Leroy"]
+
+        tree = client.get(
+            "/api/v1/file-analysis/tree",
+            params={"creator": "Claire Dupont", "unused_only": "false"},
+        )
+        assert tree.status_code == 200, tree.text
+        tree_body = tree.json()
+        assert tree_body["total_files"] == 2
+        assert tree_body["total_size"] == 600
+        documents = tree_body["roots"][0]["children"][0]
+        assert documents["path"] == "Documents"
+        assert documents["children"][0]["path"] == "Documents/RH"
+        assert documents["children"][0]["size"] == 600
+
+        xlsx = client.get(
+            "/api/v1/exports/file-analysis",
+            params={"format": "xlsx", "creator": "Claire Dupont"},
+        )
+        assert xlsx.status_code == 200, xlsx.text
+        assert "spreadsheetml" in xlsx.headers["content-type"]
+        workbook = load_workbook(io.BytesIO(xlsx.content))
+        assert "Synthèse" in workbook.sheetnames
+        assert "Arborescence" in workbook.sheetnames
+        assert "Doublons" in workbook.sheetnames
+        assert workbook["Fichiers"].max_row == 3
+        assert workbook["Auteurs"].max_row == 2
+        assert workbook["Arborescence"].max_row == 4
+        tree_values = [
+            row[1].value for row in workbook["Arborescence"].iter_rows(min_row=2)
+        ]
+        assert "Documents/RH" in tree_values
+        assert "(racine)" in tree_values
+
+        pdf = client.get(
+            "/api/v1/exports/file-analysis",
+            params={"format": "pdf", "unused_only": "true"},
+        )
+        assert pdf.status_code == 200, pdf.text
+        assert pdf.headers["content-type"].startswith("application/pdf")
+        assert pdf.content.startswith(b"%PDF")
+    finally:
+        with SessionLocal() as db:
+            db.execute(delete(FileEntry).where(FileEntry.scan_id == scan_id))
+            db.execute(delete(FileScan).where(FileScan.id == scan_id))
+            db.commit()
