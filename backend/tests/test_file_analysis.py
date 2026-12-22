@@ -109,3 +109,28 @@ def test_file_analysis_overview_without_scan(admin_client):
     body = response.json()
     assert "latest_scan" in body
     assert isinstance(body["duplicate_groups"], list)
+
+
+def test_tree_from_folders_aggregates_children():
+    aggregates = {
+        "": (1, 10),
+        "Documents": (2, 100),
+        "Documents/RH": (3, 300),
+        "Documents/RH/Paie": (1, 50),
+        "Archives": (1, 40),
+    }
+    tree = file_analysis_service._tree_from_folders(
+        "Partage", "\\\\srv\\share", aggregates, 500
+    )
+    assert tree.size == 500
+    assert tree.files == 8
+    assert tree.children[0].name == "Documents"
+    documents = tree.children[0]
+    assert documents.size == 450
+    assert documents.files == 6
+    assert documents.direct_files == 2
+    rh = next(child for child in documents.children if child.name == "RH")
+    assert rh.size == 350
+    assert rh.percent == 70.0
+    paie = next(child for child in rh.children if child.name == "Paie")
+    assert paie.size == 50

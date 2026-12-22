@@ -10,6 +10,7 @@ from app.schemas.file_analysis import (
     FileAnalysisOverview,
     FileAnalysisStatus,
     FileAnalysisTestResponse,
+    FileAnalysisTree,
     FileDuplicateGroup,
     FileEntryPage,
     FileScanRead,
@@ -51,6 +52,7 @@ def start_scan(
 def files(
     q: str | None = Query(None, max_length=200),
     root: str | None = Query(None, max_length=180),
+    folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
     unused_only: bool = Query(False),
@@ -64,6 +66,7 @@ def files(
         db,
         q=q,
         root=root,
+        folder=folder,
         extension=extension,
         creator=creator,
         unused_only=unused_only,
@@ -80,6 +83,15 @@ def duplicates(
     db: Session = Depends(get_db),
 ) -> list[FileDuplicateGroup]:
     return file_analysis_service.list_duplicate_groups(db, limit_groups=limit)
+
+
+@router.get("/tree", response_model=FileAnalysisTree)
+def tree(
+    root: str | None = Query(None, max_length=180),
+    _: User = Depends(require_permission("infrastructure.read")),
+    db: Session = Depends(get_db),
+) -> FileAnalysisTree:
+    return file_analysis_service.get_tree(db, root=root)
 
 
 @admin_router.get("/config", response_model=FileAnalysisConfigRead)

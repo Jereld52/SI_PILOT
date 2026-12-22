@@ -131,3 +131,32 @@ class FileEntryPage(BaseModel):
     page: int
     page_size: int
     rows: list[FileEntryRead] = Field(default_factory=list)
+
+
+class FileTreeFolder(BaseModel):
+    name: str
+    path: str = ""
+    size: int = 0
+    files: int = 0
+    direct_size: int = 0
+    direct_files: int = 0
+    percent: float = 0.0
+    children: list["FileTreeFolder"] = Field(default_factory=list)
+
+
+class FileTreeRoot(BaseModel):
+    label: str
+    path: str = ""
+    size: int = 0
+    files: int = 0
+    percent: float = 0.0
+    children: list[FileTreeFolder] = Field(default_factory=list)
+
+
+class FileAnalysisTree(BaseModel):
+    total_size: int = 0
+    total_files: int = 0
+    roots: list[FileTreeRoot] = Field(default_factory=list)
+
+
+FileTreeFolder.model_rebuild()

@@ -107,7 +107,8 @@ se configurent depuis l'administration.
   critique, contrôle manuel des volumes et remontée des alertes sur le tableau de bord.
 - **Gestion des fichiers réseau** : analyse des partages et lecteurs (chemins et compte AD
   configurables, exclusions) avec volumétrie et évolution, doublons SHA-256, fichiers inactifs,
-  auteurs des documents Office, explorateur filtrable et historique des analyses.
+  auteurs des documents Office, arborescence visuelle des dossiers (taille et part en %),
+  explorateur filtrable et historique des analyses.
 - Supervision globale : plans multiples de site, bâtiment, étage ou baie avec image de fond
   téléversée, équipements représentés et positionnés par glisser-déposer, dépendances, filtres,
   criticité et état des contrôles.

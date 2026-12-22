@@ -9,7 +9,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -31,10 +31,13 @@ from app.schemas.file_analysis import (
     FileAnalysisRootTest,
     FileAnalysisStatus,
     FileAnalysisTestResponse,
+    FileAnalysisTree,
     FileDuplicateGroup,
     FileEntryPage,
     FileEntryRead,
     FileScanRead,
+    FileTreeFolder,
+    FileTreeRoot,
 )
 from app.services.audit_service import write_audit
 from fastapi import Request
@@ -529,6 +532,20 @@ def _latest_scan(db: Session, status: str = "success") -> FileScan | None:
     )
 
 
+def mark_interrupted_scans() -> int:
+    now = datetime.now(UTC)
+    with SessionLocal() as db:
+        scans = db.scalars(select(FileScan).where(FileScan.status == "running")).all()
+        for scan in scans:
+            scan.status = "error"
+            scan.error = "Analyse interrompue par l'arrêt ou le redémarrage du serveur."
+            scan.finished_at = now
+            scan.progress_phase = "error"
+        if scans:
+            db.commit()
+        return len(scans)
+
+
 def start_scan(
     db: Session, *, actor: User, request: Request | None = None
 ) -> FileScanRead:
@@ -537,9 +554,20 @@ def start_scan(
         raise ValidationAppError(
             "Ajoutez au moins un chemin à analyser dans Administration → Analyse fichiers."
         )
-    if _running_scan(db) is not None:
-        raise ValidationAppError("Une analyse est déjà en cours.")
     now = datetime.now(UTC)
+    running = _running_scan(db)
+    if running is not None:
+        updated = running.updated_at
+        if updated is not None and updated.tzinfo is None:
+            updated = updated.replace(tzinfo=UTC)
+        if updated is not None and (now - updated) > timedelta(minutes=2):
+            running.status = "error"
+            running.error = "Analyse interrompue (arrêt ou redémarrage du serveur)."
+            running.finished_at = now
+            running.progress_phase = "error"
+            db.commit()
+        else:
+            raise ValidationAppError("Une analyse est déjà en cours.")
     scan = FileScan(
         status="running",
         started_at=now,
@@ -821,11 +849,145 @@ def get_overview(db: Session) -> FileAnalysisOverview:
     return overview
 
 
+def _tree_from_folders(
+    label: str,
+    root_path: str,
+    aggregates: dict[str, tuple[int, int]],
+    reference_total: int,
+) -> FileTreeRoot:
+    nodes: dict[str, dict[str, Any]] = {
+        "": {
+            "name": label,
+            "path": "",
+            "size": 0,
+            "files": 0,
+            "direct_size": 0,
+            "direct_files": 0,
+            "children": [],
+        }
+    }
+    for folder, (direct_files, direct_size) in aggregates.items():
+        normalized = folder.replace("\\", "/").strip("/")
+        parts = [part for part in normalized.split("/") if part]
+        if not parts:
+            nodes[""]["direct_files"] += direct_files
+            nodes[""]["direct_size"] += direct_size
+            continue
+        current = ""
+        for part in parts:
+            child = part if not current else f"{current}/{part}"
+            if child not in nodes:
+                nodes[child] = {
+                    "name": part,
+                    "path": child,
+                    "size": 0,
+                    "files": 0,
+                    "direct_size": 0,
+                    "direct_files": 0,
+                    "children": [],
+                }
+            current = child
+        nodes[current]["direct_files"] += direct_files
+        nodes[current]["direct_size"] += direct_size
+    for path_value in nodes:
+        if not path_value:
+            continue
+        parent = path_value.rsplit("/", 1)[0] if "/" in path_value else ""
+        nodes[parent]["children"].append(path_value)
+    for path_value in sorted(nodes, key=lambda item: item.count("/"), reverse=True):
+        node = nodes[path_value]
+        node["size"] += node["direct_size"]
+        node["files"] += node["direct_files"]
+        if path_value:
+            parent = path_value.rsplit("/", 1)[0] if "/" in path_value else ""
+            nodes[parent]["size"] += node["size"]
+            nodes[parent]["files"] += node["files"]
+
+    def to_folder(path_value: str) -> FileTreeFolder:
+        node = nodes[path_value]
+        return FileTreeFolder(
+            name=node["name"],
+            path=node["path"],
+            size=node["size"],
+            files=node["files"],
+            direct_size=node["direct_size"],
+            direct_files=node["direct_files"],
+            percent=round(node["size"] / reference_total * 100, 1)
+            if reference_total
+            else 0.0,
+            children=sorted(
+                (to_folder(child) for child in node["children"]),
+                key=lambda child: (-child.size, child.name.lower()),
+            ),
+        )
+
+    root_node = nodes[""]
+    return FileTreeRoot(
+        label=label,
+        path=root_path,
+        size=root_node["size"],
+        files=root_node["files"],
+        percent=0.0,
+        children=sorted(
+            (to_folder(child) for child in root_node["children"]),
+            key=lambda child: (-child.size, child.name.lower()),
+        ),
+    )
+
+
+def get_tree(db: Session, *, root: str | None = None) -> FileAnalysisTree:
+    scan = _latest_scan(db)
+    if scan is None:
+        return FileAnalysisTree()
+    rows = db.execute(
+        select(
+            FileEntry.root_label,
+            FileEntry.folder,
+            func.count(),
+            func.sum(FileEntry.size),
+        )
+        .where(FileEntry.scan_id == scan.id)
+        .group_by(FileEntry.root_label, FileEntry.folder)
+    ).all()
+    aggregates: dict[str, dict[str, tuple[int, int]]] = {}
+    for label_value, folder_value, count, size in rows:
+        label_key = str(label_value or "")
+        normalized = str(folder_value or "").replace("\\", "/").strip("/")
+        bucket = aggregates.setdefault(label_key, {})
+        previous = bucket.get(normalized, (0, 0))
+        bucket[normalized] = (previous[0] + int(count or 0), previous[1] + int(size or 0))
+    meta: dict[str, str] = {}
+    for item in _scan_read(scan).roots:
+        meta[item.label] = item.path
+    global_total = sum(
+        size for bucket in aggregates.values() for _, size in bucket.values()
+    )
+    roots: list[FileTreeRoot] = []
+    labels = set(aggregates) | set(meta)
+    for label_key in labels:
+        if root and label_key != root:
+            continue
+        bucket = aggregates.get(label_key, {})
+        root_total = sum(size for _, size in bucket.values())
+        tree = _tree_from_folders(
+            label_key, meta.get(label_key, ""), bucket, root_total or 1
+        )
+        tree.percent = round(root_total / global_total * 100, 1) if global_total else 0.0
+        tree.size = root_total
+        tree.files = sum(files for files, _ in bucket.values())
+        roots.append(tree)
+    roots.sort(key=lambda item: (-item.size, item.label.lower()))
+    return FileAnalysisTree(
+        total_size=global_total, total_files=scan.total_files, roots=roots
+    )
+
+
 def list_files(
     db: Session,
     *,
     q: str | None = None,
     root: str | None = None,
+    folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
     unused_only: bool = False,
@@ -844,6 +1006,15 @@ def list_files(
         filters.append(or_(FileEntry.name.ilike(pattern), FileEntry.path.ilike(pattern)))
     if root:
         filters.append(FileEntry.root_label == root)
+    if folder:
+        db_folder = folder.replace("/", "\\").strip("\\")
+        if db_folder:
+            filters.append(
+                or_(
+                    FileEntry.folder == db_folder,
+                    FileEntry.folder.startswith(f"{db_folder}\\", autoescape=True),
+                )
+            )
     if extension:
         filters.append(
             FileEntry.extension

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpCircle,
   CalendarClock,
+  ChevronRight,
   Clock,
   Copy,
   Files,
@@ -44,12 +45,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { FolderTree } from "@/features/file-analysis/FolderTree";
 import { ApiError, apiFetch, buildQuery } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatNumber } from "@/lib/utils";
 import { useNow } from "@/lib/useNow";
 import type {
   FileAnalysisOverview,
   FileAnalysisStatus,
+  FileAnalysisTree,
   FileDuplicateGroup,
   FileEntryPage,
 } from "@/types/api";
@@ -135,6 +138,7 @@ export function FileAnalysisPage() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [rootFilter, setRootFilter] = useState("");
+  const [folderFilter, setFolderFilter] = useState("");
   const [extensionFilter, setExtensionFilter] = useState("");
   const [creatorFilter, setCreatorFilter] = useState("");
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -150,7 +154,7 @@ export function FileAnalysisPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, rootFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
+  }, [debouncedSearch, rootFilter, folderFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
 
   const overviewQuery = useQuery({
     queryKey: ["file-analysis", "overview"],
@@ -161,6 +165,11 @@ export function FileAnalysisPage() {
     queryKey: ["file-analysis", "status"],
     queryFn: () => apiFetch<FileAnalysisStatus>("/file-analysis/status"),
     refetchInterval: 4_000,
+  });
+  const treeQuery = useQuery({
+    queryKey: ["file-analysis", "tree"],
+    queryFn: () => apiFetch<FileAnalysisTree>("/file-analysis/tree"),
+    enabled: Boolean(overviewQuery.data?.latest_scan),
   });
 
   const runningScan = statusQuery.data?.running_scan ?? null;
@@ -183,6 +192,7 @@ export function FileAnalysisPage() {
       "files",
       debouncedSearch,
       rootFilter,
+      folderFilter,
       extensionFilter,
       creatorFilter,
       unusedOnly,
@@ -194,6 +204,7 @@ export function FileAnalysisPage() {
         `/file-analysis/files${buildQuery({
           q: debouncedSearch || undefined,
           root: rootFilter || undefined,
+          folder: folderFilter || undefined,
           extension: extensionFilter || undefined,
           creator: creatorFilter || undefined,
           unused_only: unusedOnly ? "true" : undefined,
@@ -263,6 +274,7 @@ export function FileAnalysisPage() {
           void overviewQuery.refetch();
           void statusQuery.refetch();
           void filesQuery.refetch();
+          void treeQuery.refetch();
         }}
       >
         <RefreshCw className="h-3.5 w-3.5" />
@@ -705,6 +717,58 @@ export function FileAnalysisPage() {
                 <CardHeader className="pb-2">
                   <div>
                     <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                      Arborescence
+                    </p>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <FolderSearch className="h-4 w-4 text-accent" />
+                      Dossiers et sous-dossiers
+                    </h2>
+                    <p className="mt-1 text-[10px] text-muted">
+                      Taille et part de chaque dossier. Cliquez un dossier pour filtrer l'explorateur ;
+                      utilisez les chevrons pour déplier l'arborescence.
+                    </p>
+                  </div>
+                  <Badge tone="neutral">
+                    {treeQuery.data ? `${formatNumber(treeQuery.data.total_files)} fichier(s)` : "—"}
+                  </Badge>
+                </CardHeader>
+                <CardContent className="pt-0">
+                  {treeQuery.isLoading ? (
+                    <Skeleton className="h-40 rounded-lg" />
+                  ) : treeQuery.isError ? (
+                    <ErrorState
+                      message={
+                        treeQuery.error instanceof ApiError
+                          ? treeQuery.error.message
+                          : "Impossible de charger l'arborescence."
+                      }
+                      onRetry={() => void treeQuery.refetch()}
+                    />
+                  ) : !treeQuery.data || treeQuery.data.roots.length === 0 ? (
+                    <p className="py-4 text-center text-[11px] text-muted-2">
+                      Aucun dossier analysé.
+                    </p>
+                  ) : (
+                    <div className="max-h-[520px] overflow-y-auto pr-1">
+                      <FolderTree
+                        roots={treeQuery.data.roots}
+                        selectedRoot={rootFilter}
+                        selectedFolder={folderFilter}
+                        onSelect={(rootLabel, folderPath) => {
+                          setRootFilter(rootLabel);
+                          setFolderFilter(folderPath);
+                          setPage(1);
+                        }}
+                      />
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="panel-sheen border-primary/20">
+                <CardHeader className="pb-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
                       Explorateur
                     </p>
                     <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -715,6 +779,55 @@ export function FileAnalysisPage() {
                   <Badge tone="neutral">{formatNumber(filesQuery.data?.total ?? latest.total_files)}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-3 pt-0">
+                  {rootFilter || folderFilter ? (
+                    <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-2">
+                      <button
+                        type="button"
+                        className="text-accent underline-offset-2 hover:underline"
+                        onClick={() => {
+                          setRootFilter("");
+                          setFolderFilter("");
+                        }}
+                      >
+                        Tous les fichiers
+                      </button>
+                      {rootFilter ? (
+                        <>
+                          <ChevronRight className="h-3 w-3" />
+                          <button
+                            type="button"
+                            className="text-accent underline-offset-2 hover:underline"
+                            onClick={() => setFolderFilter("")}
+                          >
+                            {rootFilter}
+                          </button>
+                        </>
+                      ) : null}
+                      {folderFilter
+                        .split("/")
+                        .filter(Boolean)
+                        .map((part, index, parts) => {
+                          const path = parts.slice(0, index + 1).join("/");
+                          const last = index === parts.length - 1;
+                          return (
+                            <span key={path} className="inline-flex items-center gap-1">
+                              <ChevronRight className="h-3 w-3" />
+                              <button
+                                type="button"
+                                onClick={() => setFolderFilter(path)}
+                                className={
+                                  last
+                                    ? "font-medium text-foreground"
+                                    : "text-accent underline-offset-2 hover:underline"
+                                }
+                              >
+                                {part}
+                              </button>
+                            </span>
+                          );
+                        })}
+                    </div>
+                  ) : null}
                   <div className="grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto]">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-2" />
@@ -727,7 +840,10 @@ export function FileAnalysisPage() {
                     </div>
                     <Select
                       value={rootFilter}
-                      onChange={(event) => setRootFilter(event.target.value)}
+                      onChange={(event) => {
+                        setRootFilter(event.target.value);
+                        setFolderFilter("");
+                      }}
                       aria-label="Filtrer par lecteur"
                       className="md:w-48"
                     >

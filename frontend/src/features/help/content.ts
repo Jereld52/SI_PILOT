@@ -1406,6 +1406,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Doublons : groupes de fichiers au contenu identique (SHA-256) et espace récupérable.",
         "Fichiers inactifs : aucun changement depuis le nombre de mois configuré.",
         "Auteurs : créateurs issus des métadonnées Office (Word, Excel, PowerPoint).",
+        "Arborescence des dossiers : taille, part en pourcentage, dépliage et navigation par clic pour filtrer les fichiers.",
         "Explorateur : recherche, filtres par lecteur, extension et créateur, tri et pagination.",
       ]),
       note(

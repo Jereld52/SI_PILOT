@@ -926,6 +926,32 @@ export interface FileAnalysisTestResponse {
   results: FileAnalysisRootTest[];
 }
 
+export interface FileTreeFolder {
+  name: string;
+  path: string;
+  size: number;
+  files: number;
+  direct_size: number;
+  direct_files: number;
+  percent: number;
+  children: FileTreeFolder[];
+}
+
+export interface FileTreeRoot {
+  label: string;
+  path: string;
+  size: number;
+  files: number;
+  percent: number;
+  children: FileTreeFolder[];
+}
+
+export interface FileAnalysisTree {
+  total_size: number;
+  total_files: number;
+  roots: FileTreeRoot[];
+}
+
 export interface NetworkShareItem {
   id: string;
   name: string;

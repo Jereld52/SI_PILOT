@@ -112,6 +112,12 @@ async def lifespan(app: FastAPI):
     if not check_database():
         logger.error("database_unavailable_at_startup")
     try:
+        from app.services import file_analysis_service
+
+        file_analysis_service.mark_interrupted_scans()
+    except Exception:  # noqa: BLE001 - le nettoyage ne doit pas empêcher le démarrage
+        logger.exception("file_analysis_cleanup_failed")
+    try:
         from app.services import scheduler_service
 
         scheduler_service.reconfigure()
