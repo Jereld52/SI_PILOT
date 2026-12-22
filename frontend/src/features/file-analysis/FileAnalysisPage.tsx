@@ -1,0 +1,952 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpCircle,
+  CalendarClock,
+  Clock,
+  Copy,
+  Files,
+  FolderSearch,
+  HardDrive,
+  RefreshCw,
+  Search,
+  Settings2,
+  Users,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip as ChartTooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { Select } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAuth } from "@/features/auth/AuthProvider";
+import { ApiError, apiFetch, buildQuery } from "@/lib/api";
+import { cn, formatDate, formatDateTime, formatNumber } from "@/lib/utils";
+import { useNow } from "@/lib/useNow";
+import type {
+  FileAnalysisOverview,
+  FileAnalysisStatus,
+  FileDuplicateGroup,
+  FileEntryPage,
+} from "@/types/api";
+
+const PHASE_LABELS: Record<string, string> = {
+  starting: "Démarrage",
+  connexion: "Connexion au partage",
+  enumeration: "Énumération des fichiers",
+  empreintes: "Calcul des empreintes",
+  done: "Terminé",
+  error: "Erreur",
+};
+
+const SCAN_STATUS: Record<string, { label: string; tone: "success" | "warning" | "danger" }> = {
+  success: { label: "Terminée", tone: "success" },
+  running: { label: "En cours", tone: "warning" },
+  error: { label: "Erreur", tone: "danger" },
+};
+
+function formatBytes(value: number | null | undefined): string {
+  if (value == null) return "—";
+  if (value < 1024) return `${value} o`;
+  const units = ["Ko", "Mo", "Go", "To"];
+  let amount = value / 1024;
+  let index = 0;
+  while (amount >= 1024 && index < units.length - 1) {
+    amount /= 1024;
+    index += 1;
+  }
+  return `${amount.toLocaleString("fr-FR", { maximumFractionDigits: amount >= 10 ? 0 : 1 })} ${units[index]}`;
+}
+
+function monthsAgoIso(months: number): string {
+  const date = new Date();
+  date.setMonth(date.getMonth() - months);
+  return date.toISOString();
+}
+
+function shortPath(path: string): string {
+  return path.length > 110 ? `…${path.slice(-107)}` : path;
+}
+
+function BarsList({
+  items,
+  emptyLabel,
+}: {
+  items: Array<{ key: string; files: number; size: number }>;
+  emptyLabel: string;
+}) {
+  const max = Math.max(1, ...items.map((item) => item.size));
+  if (items.length === 0) {
+    return <p className="py-4 text-center text-[11px] text-muted-2">{emptyLabel}</p>;
+  }
+  return (
+    <div className="space-y-1.5">
+      {items.map((item) => (
+        <div key={item.key}>
+          <div className="flex items-baseline justify-between gap-2 text-[11px]">
+            <span className="min-w-0 truncate text-foreground">{item.key}</span>
+            <span className="shrink-0 tabular-nums text-muted">
+              {formatBytes(item.size)} · {formatNumber(item.files)}
+            </span>
+          </div>
+          <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-background/60">
+            <div
+              className="h-full rounded-full bg-accent/70"
+              style={{ width: `${Math.max(3, Math.round((item.size / max) * 100))}%` }}
+            />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function FileAnalysisPage() {
+  const { hasPermission } = useAuth();
+  const queryClient = useQueryClient();
+  const canScan = hasPermission("infrastructure.update");
+  const canConfigure = hasPermission("admin.settings.manage");
+  const now = useNow(1000);
+
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [rootFilter, setRootFilter] = useState("");
+  const [extensionFilter, setExtensionFilter] = useState("");
+  const [creatorFilter, setCreatorFilter] = useState("");
+  const [unusedOnly, setUnusedOnly] = useState(false);
+  const [sort, setSort] = useState("size_desc");
+  const [page, setPage] = useState(1);
+  const [starting, setStarting] = useState(false);
+  const [showAllDuplicates, setShowAllDuplicates] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, rootFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
+
+  const overviewQuery = useQuery({
+    queryKey: ["file-analysis", "overview"],
+    queryFn: () => apiFetch<FileAnalysisOverview>("/file-analysis/overview"),
+    refetchInterval: 30_000,
+  });
+  const statusQuery = useQuery({
+    queryKey: ["file-analysis", "status"],
+    queryFn: () => apiFetch<FileAnalysisStatus>("/file-analysis/status"),
+    refetchInterval: 4_000,
+  });
+
+  const runningScan = statusQuery.data?.running_scan ?? null;
+  const runningId = runningScan?.id ?? null;
+  const previousRunning = useRef<string | null>(null);
+  useEffect(() => {
+    if (previousRunning.current && !runningId) {
+      void queryClient.invalidateQueries({ queryKey: ["file-analysis"] });
+    }
+    previousRunning.current = runningId;
+  }, [runningId, queryClient]);
+
+  const overview = overviewQuery.data;
+  const latest = overview?.latest_scan ?? null;
+  const pageSize = 25;
+
+  const filesQuery = useQuery({
+    queryKey: [
+      "file-analysis",
+      "files",
+      debouncedSearch,
+      rootFilter,
+      extensionFilter,
+      creatorFilter,
+      unusedOnly,
+      sort,
+      page,
+    ],
+    queryFn: () =>
+      apiFetch<FileEntryPage>(
+        `/file-analysis/files${buildQuery({
+          q: debouncedSearch || undefined,
+          root: rootFilter || undefined,
+          extension: extensionFilter || undefined,
+          creator: creatorFilter || undefined,
+          unused_only: unusedOnly ? "true" : undefined,
+          sort,
+          page,
+          page_size: pageSize,
+        })}`,
+      ),
+    enabled: Boolean(latest),
+  });
+
+  const extraDuplicatesQuery = useQuery({
+    queryKey: ["file-analysis", "duplicates"],
+    queryFn: () => apiFetch<FileDuplicateGroup[]>("/file-analysis/duplicates?limit=50"),
+    enabled: showAllDuplicates && Boolean(latest),
+  });
+
+  const startScan = async () => {
+    setStarting(true);
+    try {
+      await apiFetch("/file-analysis/scan", { method: "POST" });
+      toast.success("Analyse lancée. Les résultats s'afficheront à la fin du parcours.");
+      void statusQuery.refetch();
+      void overviewQuery.refetch();
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? error.message : "Lancement de l'analyse impossible.",
+      );
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const duplicateGroups = useMemo(
+    () => (showAllDuplicates ? extraDuplicatesQuery.data ?? overview?.duplicate_groups ?? [] : overview?.duplicate_groups ?? []),
+    [showAllDuplicates, extraDuplicatesQuery.data, overview],
+  );
+
+  const elapsedSeconds = runningScan
+    ? Math.max(0, Math.floor((now.getTime() - new Date(runningScan.started_at).getTime()) / 1000))
+    : 0;
+  const unusedCutoff = latest ? monthsAgoIso(overview?.unused_threshold_months ?? 24) : null;
+  const totalPages = Math.max(1, Math.ceil((filesQuery.data?.total ?? 0) / pageSize));
+  const evolutionMax = (overview?.evolution ?? []).reduce(
+    (max, point) => Math.max(max, point.size),
+    0,
+  );
+  const chartUnit = evolutionMax >= 1024 ** 3 ? "Go" : "Mo";
+  const chartDivisor = chartUnit === "Go" ? 1024 ** 3 : 1024 ** 2;
+
+  const headerActions = (
+    <>
+      {canConfigure ? (
+        <Link
+          to="/admin/sources?tab=files"
+          className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
+        >
+          <Settings2 className="h-3.5 w-3.5" />
+          Configuration
+        </Link>
+      ) : null}
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={overviewQuery.isFetching}
+        onClick={() => {
+          void overviewQuery.refetch();
+          void statusQuery.refetch();
+          void filesQuery.refetch();
+        }}
+      >
+        <RefreshCw className="h-3.5 w-3.5" />
+        Actualiser
+      </Button>
+      {canScan ? (
+        <Button size="sm" loading={starting || Boolean(runningScan)} onClick={() => void startScan()}>
+          <FolderSearch className="h-3.5 w-3.5" />
+          {runningScan ? "Analyse en cours…" : "Analyser maintenant"}
+        </Button>
+      ) : null}
+    </>
+  );
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow="Infrastructure"
+        title="Gestion des fichiers"
+        description="Analyse des lecteurs et partages réseau : volumétrie, doublons, fichiers inactifs et auteurs des documents."
+        actions={headerActions}
+      />
+
+      {overviewQuery.isError ? (
+        <Card>
+          <ErrorState
+            message={
+              overviewQuery.error instanceof ApiError
+                ? overviewQuery.error.message
+                : "Impossible de charger l'analyse des fichiers."
+            }
+            onRetry={() => void overviewQuery.refetch()}
+          />
+        </Card>
+      ) : overviewQuery.isLoading || !overview ? (
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <Skeleton key={index} className="h-24 rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-72 rounded-xl" />
+        </div>
+      ) : (
+        <>
+          {runningScan ? (
+            <Card className="panel-sheen border-warning/30 bg-warning/[0.06] p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <RefreshCw className="h-4 w-4 animate-spin text-warning" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground">
+                    Analyse en cours — {PHASE_LABELS[runningScan.progress_phase] ?? runningScan.progress_phase}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted">
+                    {runningScan.progress_root
+                      ? `Chemin : ${runningScan.progress_root} · `
+                      : ""}
+                    {formatNumber(runningScan.progress_files)} fichier(s) parcouru(s) ·{" "}
+                    {formatNumber(elapsedSeconds)} s
+                  </p>
+                </div>
+                <Badge tone="warning">En cours</Badge>
+              </div>
+            </Card>
+          ) : null}
+
+          {!latest && !runningScan ? (
+            <Card>
+              <EmptyState
+                icon={FolderSearch}
+                title="Aucune analyse pour le moment"
+                description={
+                  canConfigure
+                    ? "Renseignez les chemins à analyser et le compte Active Directory dans l'administration, puis lancez une première analyse."
+                    : "Les chemins et le compte d'analyse sont configurés dans l'administration. Contactez un administrateur pour lancer la première analyse."
+                }
+              />
+              {canConfigure ? (
+                <div className="flex justify-center pb-4">
+                  <Link
+                    to="/admin/sources?tab=files"
+                    className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    Configurer l'analyse
+                  </Link>
+                </div>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {latest ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <Card className="p-4">
+                  <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
+                    <HardDrive className="h-3 w-3" />
+                    Espace analysé
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-foreground">
+                    {formatBytes(latest.total_size)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-muted-2">
+                    {formatNumber(latest.total_files)} fichier(s) · {latest.roots.length} chemin(s)
+                  </p>
+                </Card>
+                <Card className="p-4">
+                  <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
+                    <Copy className="h-3 w-3" />
+                    Doublons
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-warning">
+                    {formatBytes(latest.duplicate_waste_size)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-muted-2">
+                    {formatNumber(latest.duplicate_groups)} groupe(s) · espace récupérable
+                  </p>
+                </Card>
+                <Card className="p-4">
+                  <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
+                    <Clock className="h-3 w-3" />
+                    Fichiers inactifs
+                  </p>
+                  <p className="mt-1 text-2xl font-semibold text-foreground">
+                    {formatNumber(latest.unused_files)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-muted-2">
+                    {formatBytes(latest.unused_size)} · sans modification depuis{" "}
+                    {overview.unused_threshold_months} mois
+                  </p>
+                </Card>
+                <Card className="p-4">
+                  <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
+                    <CalendarClock className="h-3 w-3" />
+                    Dernière analyse
+                  </p>
+                  <p className="mt-1 text-sm font-semibold text-foreground">
+                    {formatDateTime(latest.finished_at ?? latest.started_at)}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-muted-2">
+                    Durée {latest.duration_seconds ?? 0} s
+                  </p>
+                </Card>
+              </div>
+
+              <div className="grid gap-4 xl:grid-cols-[1.35fr_0.65fr]">
+                <Card className="panel-sheen border-primary/20">
+                  <CardHeader className="pb-2">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                        Volumétrie
+                      </p>
+                      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <ArrowUpCircle className="h-4 w-4 text-accent" />
+                        Évolution de la volumétrie
+                      </h2>
+                      <p className="mt-1 text-[10px] text-muted">
+                        Total analysé à chaque analyse réussie ({overview.evolution.length} point(s)).
+                      </p>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="pt-0">
+                    {overview.evolution.length === 0 ? (
+                      <p className="py-10 text-center text-[11px] text-muted-2">
+                        L'évolution apparaîtra après plusieurs analyses.
+                      </p>
+                    ) : (
+                      <div className="h-56">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <AreaChart
+                            data={overview.evolution.map((point) => ({
+                              date: formatDate(point.date),
+                              sizeValue: Number((point.size / chartDivisor).toFixed(chartUnit === "Go" ? 2 : 1)),
+                              files: point.files,
+                            }))}
+                            margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                          >
+                            <defs>
+                              <linearGradient id="filesVolume" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0.35} />
+                                <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.02} />
+                              </linearGradient>
+                            </defs>
+                            <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border-soft)" />
+                            <XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--color-muted-2)" }} />
+                            <YAxis
+                              tick={{ fontSize: 10, fill: "var(--color-muted-2)" }}
+                              tickFormatter={(value) => `${value} ${chartUnit}`}
+                              width={64}
+                            />
+                            <ChartTooltip
+                              formatter={(value, name) => [
+                                `${value} ${chartUnit}`,
+                                name === "sizeValue" ? "Volumétrie" : "Fichiers",
+                              ]}
+                              contentStyle={{
+                                background: "var(--color-surface)",
+                                border: "1px solid var(--color-border-soft)",
+                                borderRadius: 8,
+                                fontSize: 11,
+                              }}
+                            />
+                            <Area
+                              type="monotone"
+                              dataKey="sizeValue"
+                              stroke="var(--color-accent)"
+                              fill="url(#filesVolume)"
+                              strokeWidth={2}
+                            />
+                          </AreaChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="panel-sheen border-primary/20">
+                  <CardHeader className="pb-2">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                        Répartition
+                      </p>
+                      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <Files className="h-4 w-4 text-accent" />
+                        Par extension
+                      </h2>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="pt-0">
+                    <BarsList
+                      items={overview.extensions.map((item) => ({
+                        key: item.key.startsWith(".") || item.key === "(sans extension)" ? item.key : `.${item.key}`,
+                        files: item.files,
+                        size: item.size,
+                      }))}
+                      emptyLabel="Aucune donnée."
+                    />
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div className="grid gap-4 xl:grid-cols-2">
+                <Card className="panel-sheen border-primary/20">
+                  <CardHeader className="pb-2">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                        Auteurs
+                      </p>
+                      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <Users className="h-4 w-4 text-accent" />
+                        Personnes ayant créé les documents
+                      </h2>
+                      <p className="mt-1 text-[10px] text-muted">
+                        Métadonnées Office (créateur) · {formatNumber(overview.creators.length)} auteur(s) identifié(s)
+                      </p>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="pt-0">
+                    <BarsList
+                      items={[
+                        ...overview.creators.map((item) => ({
+                          key: item.key,
+                          files: item.files,
+                          size: item.size,
+                        })),
+                        ...(overview.unknown_creator_files > 0
+                          ? [
+                              {
+                                key: "Non renseigné (hors documents Office)",
+                                files: overview.unknown_creator_files,
+                                size: overview.unknown_creator_size,
+                              },
+                            ]
+                          : []),
+                      ]}
+                      emptyLabel="Aucun document Office avec métadonnées."
+                    />
+                  </CardContent>
+                </Card>
+
+                <Card className="panel-sheen border-primary/20">
+                  <CardHeader className="pb-2">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                        Chemins
+                      </p>
+                      <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <HardDrive className="h-4 w-4 text-accent" />
+                        Lecteurs analysés
+                      </h2>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-1.5 pt-0">
+                    {latest.roots.map((root) => (
+                      <div
+                        key={`${root.label}-${root.path}`}
+                        className="rounded-lg border border-border-soft bg-background/40 px-3 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-foreground">{root.label}</span>
+                          <Badge tone={root.ok ? "success" : "danger"}>
+                            {root.ok ? `${formatNumber(root.files)} fichier(s)` : "Inaccessible"}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 truncate font-mono text-[10px] text-muted-2" title={root.path}>
+                          {root.path}
+                        </p>
+                        {root.error ? (
+                          <p className="mt-1 text-[10px] text-danger">{root.error}</p>
+                        ) : null}
+                      </div>
+                    ))}
+                  </CardContent>
+                </Card>
+              </div>
+
+              <Card className="panel-sheen border-primary/20">
+                <CardHeader className="pb-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                      Volumétrie
+                    </p>
+                    <h2 className="text-sm font-semibold text-foreground">Plus gros fichiers</h2>
+                  </div>
+                </CardHeader>
+                <CardContent className="pt-0">
+                  {overview.largest_files.length === 0 ? (
+                    <p className="py-4 text-center text-[11px] text-muted-2">Aucun fichier.</p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Fichier</TableHead>
+                          <TableHead className="text-right">Taille</TableHead>
+                          <TableHead>Modifié le</TableHead>
+                          <TableHead>Créateur</TableHead>
+                          <TableHead className="hidden lg:table-cell">Chemin</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {overview.largest_files.map((file) => (
+                          <TableRow key={file.id}>
+                            <TableCell>
+                              <p className="max-w-64 truncate text-xs font-medium text-foreground" title={file.name}>
+                                {file.name}
+                              </p>
+                              <p className="text-[10px] text-muted-2">{file.root_label}</p>
+                            </TableCell>
+                            <TableCell className="text-right text-xs tabular-nums text-foreground">
+                              {formatBytes(file.size)}
+                            </TableCell>
+                            <TableCell className="text-[11px] text-muted">
+                              {file.modified_at ? formatDate(file.modified_at) : "—"}
+                            </TableCell>
+                            <TableCell className="text-[11px] text-muted">
+                              {file.creator ?? "—"}
+                            </TableCell>
+                            <TableCell className="hidden max-w-72 lg:table-cell">
+                              <span className="block truncate font-mono text-[10px] text-muted-2" title={file.path}>
+                                {file.path}
+                              </span>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="panel-sheen border-primary/20">
+                <CardHeader className="pb-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                      Doublons
+                    </p>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <Copy className="h-4 w-4 text-warning" />
+                      Fichiers en double
+                    </h2>
+                    <p className="mt-1 text-[10px] text-muted">
+                      Empreintes SHA-256 identiques · {formatNumber(latest.duplicate_groups)} groupe(s) ·{" "}
+                      {formatBytes(latest.duplicate_waste_size)} récupérable(s)
+                    </p>
+                  </div>
+                  {latest.duplicate_groups > 8 ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={extraDuplicatesQuery.isFetching}
+                      onClick={() => setShowAllDuplicates((value) => !value)}
+                    >
+                      {showAllDuplicates ? "Réduire" : "Afficher plus"}
+                    </Button>
+                  ) : null}
+                </CardHeader>
+                <CardContent className="space-y-2 pt-0">
+                  {latest.duplicate_groups === 0 ? (
+                    <p className="rounded-lg border border-success/25 bg-success/10 px-3 py-2 text-[11px] text-success">
+                      Aucun doublon détecté.
+                    </p>
+                  ) : duplicateGroups.length === 0 ? (
+                    <Skeleton className="h-20 rounded-lg" />
+                  ) : (
+                    duplicateGroups.map((group) => (
+                      <div
+                        key={group.hash}
+                        className="rounded-lg border border-border-soft bg-background/40 p-3"
+                      >
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <Badge tone="warning">{group.files.length} copies</Badge>
+                          <span className="text-foreground">
+                            {formatBytes(group.size)} par fichier
+                          </span>
+                          <span className="text-muted-2">
+                            · {formatBytes(group.waste)} récupérable(s)
+                          </span>
+                          <span className="ml-auto font-mono text-[9px] text-muted-2">
+                            {group.hash.slice(0, 12)}…
+                          </span>
+                        </div>
+                        <ul className="mt-2 space-y-0.5">
+                          {group.files.map((file) => (
+                            <li
+                              key={file.id}
+                              className="truncate font-mono text-[10px] text-muted"
+                              title={file.path}
+                            >
+                              {shortPath(file.path)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+
+              <Card className="panel-sheen border-primary/20">
+                <CardHeader className="pb-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                      Explorateur
+                    </p>
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                      <Files className="h-4 w-4 text-accent" />
+                      Fichiers analysés
+                    </h2>
+                  </div>
+                  <Badge tone="neutral">{formatNumber(filesQuery.data?.total ?? latest.total_files)}</Badge>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-0">
+                  <div className="grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto]">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-2" />
+                      <Input
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Rechercher un nom ou un chemin…"
+                        className="pl-8"
+                      />
+                    </div>
+                    <Select
+                      value={rootFilter}
+                      onChange={(event) => setRootFilter(event.target.value)}
+                      aria-label="Filtrer par lecteur"
+                      className="md:w-48"
+                    >
+                      <option value="">Tous les lecteurs</option>
+                      {latest.roots.map((root) => (
+                        <option key={root.label} value={root.label}>
+                          {root.label}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={extensionFilter}
+                      onChange={(event) => setExtensionFilter(event.target.value)}
+                      aria-label="Filtrer par extension"
+                      className="md:w-36"
+                    >
+                      <option value="">Toutes extensions</option>
+                      {overview.extensions.map((item) => (
+                        <option key={item.key} value={item.key === "(sans extension)" ? "__none__" : item.key}>
+                          {item.key === "(sans extension)" ? item.key : `.${item.key}`}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={creatorFilter}
+                      onChange={(event) => setCreatorFilter(event.target.value)}
+                      aria-label="Filtrer par créateur"
+                      className="md:w-44"
+                    >
+                      <option value="">Tous les créateurs</option>
+                      {overview.creators.map((item) => (
+                        <option key={item.key} value={item.key}>
+                          {item.key}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      value={sort}
+                      onChange={(event) => setSort(event.target.value)}
+                      aria-label="Trier"
+                      className="md:w-44"
+                    >
+                      <option value="size_desc">Taille décroissante</option>
+                      <option value="size_asc">Taille croissante</option>
+                      <option value="modified_desc">Modification récente</option>
+                      <option value="modified_asc">Modification ancienne</option>
+                      <option value="name_asc">Nom A → Z</option>
+                    </Select>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-[11px] text-muted">
+                      <Checkbox checked={unusedOnly} onChange={(event) => setUnusedOnly(event.target.checked)} />
+                      Fichiers inactifs uniquement (plus de {overview.unused_threshold_months} mois)
+                    </label>
+                  </div>
+
+                  {filesQuery.isError ? (
+                    <ErrorState
+                      message={
+                        filesQuery.error instanceof ApiError
+                          ? filesQuery.error.message
+                          : "Impossible de charger les fichiers."
+                      }
+                      onRetry={() => void filesQuery.refetch()}
+                    />
+                  ) : filesQuery.isLoading ? (
+                    <Skeleton className="h-48 rounded-lg" />
+                  ) : (filesQuery.data?.rows.length ?? 0) === 0 ? (
+                    <EmptyState
+                      icon={FolderSearch}
+                      title="Aucun fichier"
+                      description="Aucun fichier ne correspond aux filtres choisis."
+                    />
+                  ) : (
+                    <div className="overflow-x-auto rounded-lg border border-border-soft">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Fichier</TableHead>
+                            <TableHead className="text-right">Taille</TableHead>
+                            <TableHead>Modifié le</TableHead>
+                            <TableHead>Créateur</TableHead>
+                            <TableHead className="hidden md:table-cell">Lecteur</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {filesQuery.data?.rows.map((file) => {
+                            const inactive =
+                              Boolean(unusedCutoff) &&
+                              Boolean(file.modified_at) &&
+                              new Date(file.modified_at as string).getTime() < new Date(unusedCutoff as string).getTime();
+                            return (
+                              <TableRow key={file.id}>
+                                <TableCell>
+                                  <p className="max-w-80 truncate text-xs font-medium text-foreground" title={file.name}>
+                                    {file.name}
+                                  </p>
+                                  <p
+                                    className="max-w-96 truncate text-[10px] text-muted-2"
+                                    title={file.path}
+                                  >
+                                    {file.folder || file.path}
+                                  </p>
+                                </TableCell>
+                                <TableCell className="text-right text-xs tabular-nums text-foreground">
+                                  {formatBytes(file.size)}
+                                </TableCell>
+                                <TableCell className="text-[11px] text-muted">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    {file.modified_at ? formatDate(file.modified_at) : "—"}
+                                    {inactive ? <Badge tone="warning">inactif</Badge> : null}
+                                  </span>
+                                </TableCell>
+                                <TableCell className="text-[11px] text-muted">
+                                  {file.creator ?? "—"}
+                                </TableCell>
+                                <TableCell className="hidden text-[11px] text-muted md:table-cell">
+                                  {file.root_label}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  )}
+
+                  {(filesQuery.data?.total ?? 0) > pageSize ? (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                      <span>
+                        Page {page} / {totalPages} · {formatNumber(filesQuery.data?.total ?? 0)} fichier(s)
+                      </span>
+                      <div className="flex gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={page <= 1}
+                          onClick={() => setPage((value) => Math.max(1, value - 1))}
+                        >
+                          Précédent
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={page >= totalPages}
+                          onClick={() => setPage((value) => Math.min(totalPages, value + 1))}
+                        >
+                          Suivant
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </CardContent>
+              </Card>
+
+              <Card className="panel-sheen border-primary/20">
+                <CardHeader className="pb-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                      Historique
+                    </p>
+                    <h2 className="text-sm font-semibold text-foreground">Dernières analyses</h2>
+                  </div>
+                </CardHeader>
+                <CardContent className="pt-0">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Statut</TableHead>
+                        <TableHead className="text-right">Fichiers</TableHead>
+                        <TableHead className="text-right">Espace</TableHead>
+                        <TableHead className="text-right">Doublons</TableHead>
+                        <TableHead>Durée</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {overview.scans.slice(0, 8).map((scan) => {
+                        const status = SCAN_STATUS[scan.status] ?? {
+                          label: scan.status,
+                          tone: "neutral" as const,
+                        };
+                        return (
+                          <TableRow key={scan.id}>
+                            <TableCell className="text-[11px] text-muted">
+                              {formatDateTime(scan.started_at)}
+                            </TableCell>
+                            <TableCell>
+                              <Badge tone={status.tone}>{status.label}</Badge>
+                              {scan.error ? (
+                                <span className="mt-0.5 block max-w-72 truncate text-[10px] text-danger" title={scan.error}>
+                                  {scan.error}
+                                </span>
+                              ) : null}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                              {formatNumber(scan.total_files)}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                              {formatBytes(scan.total_size)}
+                            </TableCell>
+                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                              {scan.duplicate_groups ? formatBytes(scan.duplicate_waste_size) : "—"}
+                            </TableCell>
+                            <TableCell className="text-[11px] text-muted">
+                              {scan.duration_seconds != null ? `${scan.duration_seconds} s` : "—"}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+

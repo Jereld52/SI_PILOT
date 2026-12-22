@@ -807,6 +807,125 @@ export interface ControlPanelTestResponse {
   panel_version: string;
 }
 
+export interface FileAnalysisRoot {
+  label: string;
+  path: string;
+}
+
+export interface FileAnalysisConfig {
+  roots: FileAnalysisRoot[];
+  username: string;
+  password_set: boolean;
+  unused_months: number;
+  hash_duplicates: boolean;
+  excludes: string[];
+  timeout_minutes: number;
+}
+
+export interface FileAnalysisRootStat {
+  label: string;
+  path: string;
+  ok: boolean;
+  files: number;
+  error: string | null;
+}
+
+export interface FileScan {
+  id: string;
+  status: string;
+  started_at: string;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  total_files: number;
+  total_size: number;
+  duplicate_groups: number;
+  duplicate_waste_size: number;
+  unused_files: number;
+  unused_size: number;
+  progress_phase: string;
+  progress_root: string;
+  progress_files: number;
+  error: string | null;
+  roots: FileAnalysisRootStat[];
+}
+
+export interface FileEntry {
+  id: string;
+  root_label: string;
+  root_path: string;
+  path: string;
+  folder: string;
+  name: string;
+  extension: string;
+  size: number;
+  modified_at: string | null;
+  created_at: string | null;
+  accessed_at: string | null;
+  creator: string | null;
+  hash: string | null;
+}
+
+export interface FileAnalysisBucket {
+  key: string;
+  files: number;
+  size: number;
+}
+
+export interface FileAnalysisEvolutionPoint {
+  date: string;
+  files: number;
+  size: number;
+}
+
+export interface FileDuplicateGroup {
+  hash: string;
+  size: number;
+  waste: number;
+  files: FileEntry[];
+}
+
+export interface FileAnalysisOverview {
+  latest_scan: FileScan | null;
+  running_scan: FileScan | null;
+  evolution: FileAnalysisEvolutionPoint[];
+  extensions: FileAnalysisBucket[];
+  creators: FileAnalysisBucket[];
+  unknown_creator_files: number;
+  unknown_creator_size: number;
+  roots: FileAnalysisRootStat[];
+  largest_files: FileEntry[];
+  duplicate_groups: FileDuplicateGroup[];
+  unused_threshold_months: number;
+  unused_files: number;
+  unused_size: number;
+  duplicate_waste_size: number;
+  scans: FileScan[];
+}
+
+export interface FileEntryPage {
+  total: number;
+  page: number;
+  page_size: number;
+  rows: FileEntry[];
+}
+
+export interface FileAnalysisStatus {
+  running_scan: FileScan | null;
+  latest_scan: FileScan | null;
+}
+
+export interface FileAnalysisRootTest {
+  label: string;
+  path: string;
+  ok: boolean;
+  error: string | null;
+}
+
+export interface FileAnalysisTestResponse {
+  ok: boolean;
+  results: FileAnalysisRootTest[];
+}
+
 export interface NetworkShareItem {
   id: string;
   name: string;

@@ -105,6 +105,9 @@ se configurent depuis l'administration.
   réinitialisation de mot de passe via LDAPS et gestion de l'appartenance aux groupes, avec audit.
 - **Partages réseau** : suivi de l'espace libre des lecteurs et chemins UNC, seuils d'alerte et
   critique, contrôle manuel des volumes et remontée des alertes sur le tableau de bord.
+- **Gestion des fichiers réseau** : analyse des partages et lecteurs (chemins et compte AD
+  configurables, exclusions) avec volumétrie et évolution, doublons SHA-256, fichiers inactifs,
+  auteurs des documents Office, explorateur filtrable et historique des analyses.
 - Supervision globale : plans multiples de site, bâtiment, étage ou baie avec image de fond
   téléversée, équipements représentés et positionnés par glisser-déposer, dépendances, filtres,
   criticité et état des contrôles.

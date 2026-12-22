@@ -1386,6 +1386,39 @@ export const HELP_ARTICLES: HelpArticle[] = [
     ],
   },
   {
+    slug: "gestion-fichiers",
+    title: "Gestion des fichiers réseau",
+    summary: "Analyser les partages pour la volumétrie, les doublons, les fichiers inactifs et les auteurs.",
+    category: "exploitation",
+    tags: ["fichiers", "partages", "réseau", "doublons", "volumétrie", "stockage", "Active Directory"],
+    blocks: [
+      p(
+        "Infrastructure → Gestion des fichiers analyse les lecteurs et partages réseau configurés : espace utilisé, plus gros fichiers, doublons, répartition par extension, auteurs des documents Office et évolution de la volumétrie.",
+      ),
+      steps([
+        "Dans Administration → Sources de données → Analyse fichiers, ajouter les chemins à parcourir (partages UNC ou chemins locaux).",
+        "Renseigner le compte Active Directory disposant des droits de lecture sur les dossiers, puis tester l'accès aux chemins.",
+        "Choisir le seuil d'inactivité, la détection des doublons par empreinte et les dossiers exclus.",
+        "Ouvrir Infrastructure → Gestion des fichiers et lancer Analyser maintenant.",
+      ]),
+      list([
+        "Volumétrie : espace total, nombre de fichiers, évolution à chaque analyse réussie.",
+        "Doublons : groupes de fichiers au contenu identique (SHA-256) et espace récupérable.",
+        "Fichiers inactifs : aucun changement depuis le nombre de mois configuré.",
+        "Auteurs : créateurs issus des métadonnées Office (Word, Excel, PowerPoint).",
+        "Explorateur : recherche, filtres par lecteur, extension et créateur, tri et pagination.",
+      ]),
+      note(
+        "warning",
+        "Le compte d'analyse doit être un compte de service dédié, avec le minimum de droits (lecture seule) sur les partages concernés. Son mot de passe est chiffré.",
+      ),
+      note(
+        "info",
+        "Chaque analyse remplace la photographie précédente des fichiers ; l'historique des totaux est conservé pour la courbe de volumétrie. Le calcul des empreintes peut allonger sensiblement la durée sur de gros volumes.",
+      ),
+    ],
+  },
+  {
     slug: "ldap-rdm",
     title: "LDAP, Active Directory et RDM",
     summary: "Importer et enrichir les agents et l'infrastructure depuis vos sources.",

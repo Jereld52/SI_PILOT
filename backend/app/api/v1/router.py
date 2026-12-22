@@ -19,6 +19,7 @@ from app.api.v1 import (
     data_quality,
     documents,
     exports,
+    file_analysis,
     health,
     imports,
     infrastructure,
@@ -95,6 +96,8 @@ api_router.include_router(veeam.router)
 api_router.include_router(veeam.admin_router)
 api_router.include_router(control_panel.router)
 api_router.include_router(control_panel.admin_router)
+api_router.include_router(file_analysis.router)
+api_router.include_router(file_analysis.admin_router)
 api_router.include_router(wapt.router)
 api_router.include_router(wapt_software.router)
 api_router.include_router(statistics.router)

@@ -56,6 +56,7 @@ from app.models.documents import (
     DocumentVersion,
     Tag,
 )
+from app.models.file_analysis import FileEntry, FileScan
 from app.models.imports import ImportJob, ImportRow
 from app.models.infrastructure import (
     InfraDependency,
@@ -175,6 +176,8 @@ __all__ = [
     "MfaRecoveryCode",
     "Meeting",
     "MeetingPoint",
+    "FileEntry",
+    "FileScan",
     "MonitoringCheck",
     "MonitoringResult",
     "MobileLine",

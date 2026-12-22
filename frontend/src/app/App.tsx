@@ -177,6 +177,11 @@ const ControlPanelPage = lazy(() =>
     default: module.ControlPanelPage,
   })),
 );
+const FileAnalysisPage = lazy(() =>
+  import("@/features/file-analysis/FileAnalysisPage").then((module) => ({
+    default: module.FileAnalysisPage,
+  })),
+);
 const MobileLinesPage = lazy(() =>
   import("@/features/mobile/MobileLinesPage").then((module) => ({
     default: module.MobileLinesPage,
@@ -623,6 +628,15 @@ export function App() {
             element={
               <RequirePermission permission="infrastructure.read">
                 <ControlPanelPage />
+              </RequirePermission>
+            }
+          />
+
+          <Route
+            path="fichiers-reseau"
+            element={
+              <RequirePermission permission="infrastructure.read">
+                <FileAnalysisPage />
               </RequirePermission>
             }
           />

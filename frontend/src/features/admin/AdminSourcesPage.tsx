@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FolderSearch,
   Link2,
   MonitorSmartphone,
   Plug,
@@ -35,6 +36,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { AdminControlPanelCard } from "@/features/admin/AdminControlPanelCard";
+import { AdminFileAnalysisCard } from "@/features/admin/AdminFileAnalysisCard";
 import { ImportDialog } from "@/features/imports/ImportDialog";
 import { LdapDirectoryPanel } from "@/features/admin/LdapDirectoryPanel";
 import { ApiError, apiFetch, buildQuery } from "@/lib/api";
@@ -47,7 +49,7 @@ import type {
   LdapTestResponse,
 } from "@/types/api";
 
-type TabKey = "ldap" | "directory" | "rdm" | "panel";
+type TabKey = "ldap" | "directory" | "rdm" | "panel" | "files";
 
 const ldapStatusTones: Record<string, "success" | "info" | "warning" | "danger" | "neutral"> = {
   create: "success",
@@ -73,7 +75,10 @@ export function AdminSourcesPage() {
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<TabKey>(() => {
     const requested = searchParams.get("tab");
-    return requested === "directory" || requested === "rdm" || requested === "panel"
+    return requested === "directory" ||
+      requested === "rdm" ||
+      requested === "panel" ||
+      requested === "files"
       ? requested
       : "ldap";
   });
@@ -276,6 +281,7 @@ export function AdminSourcesPage() {
           { key: "directory" as const, label: "Utilisateurs & groupes", icon: UsersRound },
           { key: "rdm" as const, label: "Remote Desktop Manager", icon: MonitorSmartphone },
           { key: "panel" as const, label: "Panneau de contrôle", icon: ServerCog },
+          { key: "files" as const, label: "Analyse fichiers", icon: FolderSearch },
         ].map((item) => (
           <button
             key={item.key}
@@ -748,6 +754,7 @@ export function AdminSourcesPage() {
       ) : null}
 
       {tab === "panel" ? <AdminControlPanelCard /> : null}
+      {tab === "files" ? <AdminFileAnalysisCard /> : null}
 
       <ImportDialog
         open={rdmImportOpen}
