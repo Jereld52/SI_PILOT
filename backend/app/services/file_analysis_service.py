@@ -684,24 +684,30 @@ def _unused_condition(db: Session) -> Any:
 
 def _entry_filters(
     db: Session,
-    scan_id: Any,
+    scan_id: Any | None = None,
     *,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
     unused_only: bool = False,
     q: str | None = None,
 ) -> list[Any]:
-    filters: list[Any] = [FileEntry.scan_id == scan_id]
+    filters: list[Any] = []
+    if scan_id is not None:
+        filters.append(FileEntry.scan_id == scan_id)
     term = (q or "").strip()
     if term:
         pattern = f"%{term}%"
         filters.append(
             or_(FileEntry.name.ilike(pattern), FileEntry.path.ilike(pattern))
         )
-    if root:
-        filters.append(FileEntry.root_label == root)
+    selected_roots = [item for item in (roots or []) if item]
+    if root and root not in selected_roots:
+        selected_roots.append(root)
+    if selected_roots:
+        filters.append(FileEntry.root_label.in_(selected_roots))
     if folder:
         db_folder = folder.replace("/", "\\").strip("\\")
         if db_folder:
@@ -773,15 +779,14 @@ def _iso_seconds(value: datetime | None) -> str | None:
 
 def _previous_entries(
     db: Session,
-    previous_scan_id: Any,
     *,
-    scope_root: str,
+    roots: list[str],
     scope_folder: str,
 ) -> list[Any]:
     filters = _entry_filters(
         db,
-        previous_scan_id,
-        root=scope_root or None,
+        None,
+        roots=roots,
         folder=scope_folder or None,
     )
     return list(
@@ -885,17 +890,21 @@ def start_scan(
             db.commit()
         else:
             raise ValidationAppError("Une analyse est déjà en cours.")
-    previous = _latest_scan(db)
-    use_incremental = (
-        mode != "full"
-        and previous is not None
-        and _scope_contains(
-            previous.scope_root or "",
-            previous.scope_folder or "",
-            scope_root,
-            scope_folder,
-        )
+    covered_labels = sorted(
+        {str(item.get("label") or "") for item in script_roots if item.get("label")}
     )
+    baseline_filters = _entry_filters(
+        db,
+        None,
+        roots=covered_labels,
+        folder=scope_folder or None,
+    )
+    baseline_count = int(
+        db.scalar(select(func.count()).select_from(FileEntry).where(*baseline_filters))
+        or 0
+    )
+    previous = _latest_scan(db)
+    use_incremental = mode != "full" and baseline_count > 0 and previous is not None
     previous_scan_id = previous.id if use_incremental and previous else None
     actual_mode = "incremental" if previous_scan_id else "full"
     scan = FileScan(
@@ -957,6 +966,9 @@ def _run_scan(scan_id: Any) -> None:
                     pass
             if not roots:
                 raise ValidationAppError("Aucun chemin à analyser.")
+            covered_labels = sorted(
+                {str(item.get("label") or "") for item in roots if isinstance(item, dict) and item.get("label")}
+            )
             roots_file = os.path.join(temp_dir, "roots.json")
             output_file = os.path.join(temp_dir, "output.jsonl")
             progress_file = os.path.join(temp_dir, "progress.json")
@@ -966,8 +978,7 @@ def _run_scan(scan_id: Any) -> None:
                 baseline_file = os.path.join(temp_dir, "baseline.jsonl")
                 previous_entries = _previous_entries(
                     db,
-                    scan.previous_scan_id,
-                    scope_root=scan.scope_root or "",
+                    roots=covered_labels,
                     scope_folder=scan.scope_folder or "",
                 )
                 _write_baseline(baseline_file, previous_entries)
@@ -1065,7 +1076,16 @@ def _run_scan(scan_id: Any) -> None:
             for row in rows:
                 row["scan_id"] = scan_id
 
-            db.execute(delete(FileEntry).where(FileEntry.scan_id != scan_id))
+            if covered_labels:
+                db.execute(
+                    delete(FileEntry).where(
+                        FileEntry.root_label.in_(covered_labels),
+                        FileEntry.scan_id != scan_id,
+                    )
+                )
+                db.execute(delete(FileEntry).where(FileEntry.scan_id == scan_id))
+            else:
+                db.execute(delete(FileEntry).where(FileEntry.scan_id != scan_id))
             chunk_size = 1000
             for index in range(0, len(rows), chunk_size):
                 db.execute(insert(FileEntry), rows[index : index + chunk_size])
@@ -1156,19 +1176,18 @@ def list_duplicate_groups(
     *,
     limit_groups: int = 50,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
     unused_only: bool = False,
     q: str | None = None,
 ) -> list[FileDuplicateGroup]:
-    scan = _latest_scan(db)
-    if scan is None:
-        return []
     filters = _entry_filters(
         db,
-        scan.id,
+        None,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -1220,10 +1239,21 @@ def _fetch_buckets(
     return extensions, creators, int(unknown[0] or 0), int(unknown[1] or 0)
 
 
+def _current_root_counts(db: Session) -> list[tuple[str, int]]:
+    rows = db.execute(
+        select(FileEntry.root_label, func.count()).group_by(FileEntry.root_label)
+    ).all()
+    return sorted(
+        ((str(row[0] or ""), int(row[1] or 0)) for row in rows),
+        key=lambda item: item[0].casefold(),
+    )
+
+
 def get_overview(
     db: Session,
     *,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
@@ -1231,6 +1261,7 @@ def get_overview(
     q: str | None = None,
 ) -> FileAnalysisOverview:
     config = get_config(db)
+    configured_paths = {item["label"]: item["path"] for item in config.roots}
     running = _running_scan(db)
     latest = _latest_scan(db)
     scans = db.scalars(
@@ -1251,6 +1282,9 @@ def get_overview(
         for scan in reversed(history)
     ]
     configured_roots = [FileAnalysisRoot(**item) for item in config.roots]
+    selected_roots = [str(item) for item in (roots or []) if item]
+    if root and root not in selected_roots:
+        selected_roots.append(root)
     overview = FileAnalysisOverview(
         latest_scan=_scan_read(latest) if latest else None,
         running_scan=_scan_read(running) if running else None,
@@ -1259,19 +1293,23 @@ def get_overview(
         unused_threshold_months=config.unused_months,
         scans=[_scan_read(scan) for scan in scans],
     )
-    if latest is None:
-        return overview
-
-    scan_read = _scan_read(latest)
-    base_filters: list[Any] = [FileEntry.scan_id == latest.id]
+    root_counts = _current_root_counts(db)
     overview.filter_options = FileAnalysisFilterOptions(
-        roots=scan_read.roots,
+        roots=[
+            FileAnalysisRootStat(
+                label=label,
+                path=configured_paths.get(label, ""),
+                ok=True,
+                files=count,
+                error=None,
+            )
+            for label, count in root_counts
+        ],
         configured_roots=configured_roots,
         extensions=[
             str(row[0])
             for row in db.execute(
                 select(FileEntry.extension)
-                .where(*base_filters)
                 .distinct()
                 .order_by(FileEntry.extension)
             ).all()
@@ -1282,7 +1320,6 @@ def get_overview(
                 for row in db.execute(
                     select(FileEntry.creator)
                     .where(
-                        *base_filters,
                         FileEntry.creator.is_not(None),
                         FileEntry.creator != "",
                     )
@@ -1292,11 +1329,30 @@ def get_overview(
             key=lambda value: (value.casefold(), value),
         ),
     )
+    if not root_counts:
+        return overview
+
+    reference_scan = latest
+    if selected_roots:
+        base_scope_filters = _entry_filters(db, None, roots=selected_roots)
+        reference_scan = db.scalar(
+            select(FileScan)
+            .where(
+                FileScan.status == "success",
+                FileScan.id.in_(
+                    select(FileEntry.scan_id).where(*base_scope_filters)
+                ),
+            )
+            .order_by(FileScan.started_at.desc())
+            .limit(1)
+        ) or latest
+    if reference_scan is None:
+        return overview
 
     filters = _entry_filters(
         db,
-        latest.id,
-        root=root,
+        None,
+        roots=selected_roots or None,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -1327,15 +1383,41 @@ def get_overview(
     unused_files = int(unused_row[0] or 0)
     unused_size = int(unused_row[1] or 0)
 
-    latest_read = scan_read
+    root_rows = db.execute(
+        select(
+            FileEntry.root_label,
+            func.count(),
+            func.coalesce(func.sum(FileEntry.size), 0),
+        )
+        .where(*filters)
+        .group_by(FileEntry.root_label)
+    ).all()
+    root_stats = sorted(
+        [
+            FileAnalysisRootStat(
+                label=str(row[0] or ""),
+                path=configured_paths.get(str(row[0] or ""), ""),
+                ok=True,
+                files=int(row[1] or 0),
+                error=None,
+            )
+            for row in root_rows
+        ],
+        key=lambda item: (-item.files, item.label.casefold()),
+    )
+
+    latest_read = _scan_read(reference_scan)
     latest_read.total_files = total_files
     latest_read.total_size = total_size
     latest_read.duplicate_groups = duplicate_groups
     latest_read.duplicate_waste_size = duplicate_waste
     latest_read.unused_files = unused_files
     latest_read.unused_size = unused_size
+    latest_read.roots = root_stats
+    if selected_roots:
+        latest_read.previous_scan_id = None
     overview.latest_scan = latest_read
-    overview.roots = scan_read.roots
+    overview.roots = root_stats
     overview.unused_files = unused_files
     overview.unused_size = unused_size
     overview.duplicate_waste_size = duplicate_waste
@@ -1363,6 +1445,7 @@ def list_analysis_buckets(
     db: Session,
     *,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
@@ -1370,13 +1453,11 @@ def list_analysis_buckets(
     q: str | None = None,
     limit: int = 200,
 ) -> tuple[list[FileAnalysisBucket], list[FileAnalysisBucket], int, int]:
-    scan = _latest_scan(db)
-    if scan is None:
-        return [], [], 0, 0
     filters = _entry_filters(
         db,
-        scan.id,
+        None,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -1476,19 +1557,20 @@ def get_tree(
     db: Session,
     *,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
     unused_only: bool = False,
     q: str | None = None,
 ) -> FileAnalysisTree:
-    scan = _latest_scan(db)
-    if scan is None:
-        return FileAnalysisTree()
+    config = get_config(db)
+    meta = {item["label"]: item["path"] for item in config.roots}
     filters = _entry_filters(
         db,
-        scan.id,
+        None,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -1512,18 +1594,12 @@ def get_tree(
         bucket = aggregates.setdefault(label_key, {})
         previous = bucket.get(normalized, (0, 0))
         bucket[normalized] = (previous[0] + int(count or 0), previous[1] + int(size or 0))
-    meta: dict[str, str] = {}
-    for item in _scan_read(scan).roots:
-        meta[item.label] = item.path
     global_total = sum(
         size for bucket in aggregates.values() for _, size in bucket.values()
     )
-    roots: list[FileTreeRoot] = []
-    labels = set(aggregates) | set(meta)
-    for label_key in labels:
-        if root and label_key != root:
-            continue
-        bucket = aggregates.get(label_key, {})
+    roots_list: list[FileTreeRoot] = []
+    for label_key in aggregates:
+        bucket = aggregates[label_key]
         root_total = sum(size for _, size in bucket.values())
         tree = _tree_from_folders(
             label_key, meta.get(label_key, ""), bucket, root_total or 1
@@ -1531,12 +1607,12 @@ def get_tree(
         tree.percent = round(root_total / global_total * 100, 1) if global_total else 0.0
         tree.size = root_total
         tree.files = sum(files for files, _ in bucket.values())
-        roots.append(tree)
-    roots.sort(key=lambda item: (-item.size, item.label.lower()))
+        roots_list.append(tree)
+    roots_list.sort(key=lambda item: (-item.size, item.label.lower()))
     return FileAnalysisTree(
         total_size=global_total,
-        total_files=sum(root.files for root in roots),
-        roots=roots,
+        total_files=sum(root.files for root in roots_list),
+        roots=roots_list,
     )
 
 
@@ -1545,6 +1621,7 @@ def list_files(
     *,
     q: str | None = None,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
@@ -1553,14 +1630,12 @@ def list_files(
     page: int = 1,
     page_size: int = 50,
 ) -> FileEntryPage:
-    scan = _latest_scan(db)
-    if scan is None:
-        return FileEntryPage(total=0, page=page, page_size=page_size, rows=[])
     filters = _entry_filters(
         db,
-        scan.id,
+        None,
         q=q,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -1603,6 +1678,7 @@ def list_files_for_export(
     *,
     q: str | None = None,
     root: str | None = None,
+    roots: list[str] | None = None,
     folder: str | None = None,
     extension: str | None = None,
     creator: str | None = None,
@@ -1610,14 +1686,12 @@ def list_files_for_export(
     sort: str = "size_desc",
     limit: int = 20000,
 ) -> tuple[int, list[FileEntryRead]]:
-    scan = _latest_scan(db)
-    if scan is None:
-        return 0, []
     filters = _entry_filters(
         db,
-        scan.id,
+        None,
         q=q,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,

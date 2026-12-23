@@ -292,6 +292,7 @@ def export_file_analysis(
     request: Request,
     format: Literal["xlsx", "pdf"] = Query("xlsx"),
     root: str | None = Query(None, max_length=180),
+    roots: list[str] | None = Query(None),
     folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
@@ -307,6 +308,7 @@ def export_file_analysis(
     overview = file_analysis_service.get_overview(
         db,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -320,6 +322,7 @@ def export_file_analysis(
     tree = file_analysis_service.get_tree(
         db,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -330,6 +333,7 @@ def export_file_analysis(
         file_analysis_service.list_analysis_buckets(
             db,
             root=root,
+            roots=roots,
             folder=folder,
             extension=extension,
             creator=creator,
@@ -341,6 +345,7 @@ def export_file_analysis(
         db,
         q=q,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -348,8 +353,11 @@ def export_file_analysis(
         limit=file_analysis_export.EXPORT_FILES_LIMIT,
     )
     filters: list[tuple[str, str]] = []
-    if root:
-        filters.append(("Lecteur", root))
+    selected_roots = [item for item in (roots or []) if item]
+    if root and root not in selected_roots:
+        selected_roots.append(root)
+    if selected_roots:
+        filters.append(("Lecteur(s)", ", ".join(selected_roots)))
     if folder:
         filters.append(("Dossier", folder))
     if extension:

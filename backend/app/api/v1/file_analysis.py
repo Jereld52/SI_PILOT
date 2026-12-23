@@ -28,6 +28,7 @@ admin_router = APIRouter(
 @router.get("/overview", response_model=FileAnalysisOverview)
 def overview(
     root: str | None = Query(None, max_length=180),
+    roots: list[str] | None = Query(None),
     folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
@@ -39,6 +40,7 @@ def overview(
     return file_analysis_service.get_overview(
         db,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -81,6 +83,7 @@ def folders(
 def files(
     q: str | None = Query(None, max_length=200),
     root: str | None = Query(None, max_length=180),
+    roots: list[str] | None = Query(None),
     folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
@@ -95,6 +98,7 @@ def files(
         db,
         q=q,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -109,6 +113,7 @@ def files(
 def duplicates(
     limit: int = Query(50, ge=1, le=200),
     root: str | None = Query(None, max_length=180),
+    roots: list[str] | None = Query(None),
     folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
@@ -121,6 +126,7 @@ def duplicates(
         db,
         limit_groups=limit,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,
@@ -132,6 +138,7 @@ def duplicates(
 @router.get("/tree", response_model=FileAnalysisTree)
 def tree(
     root: str | None = Query(None, max_length=180),
+    roots: list[str] | None = Query(None),
     folder: str | None = Query(None, max_length=1000),
     extension: str | None = Query(None, max_length=30),
     creator: str | None = Query(None, max_length=255),
@@ -143,6 +150,7 @@ def tree(
     return file_analysis_service.get_tree(
         db,
         root=root,
+        roots=roots,
         folder=folder,
         extension=extension,
         creator=creator,

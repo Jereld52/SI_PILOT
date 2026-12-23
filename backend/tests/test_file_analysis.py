@@ -349,6 +349,135 @@ def test_file_analysis_scope_incremental_comparison(admin_client, csrf_headers, 
             db.commit()
 
 
+def test_file_analysis_keeps_and_selects_multiple_roots(admin_client, csrf_headers, tmp_path):
+    import time
+    from uuid import UUID
+
+    from app.db.session import SessionLocal
+    from app.models.file_analysis import FileEntry, FileScan
+    from sqlalchemy import delete, func, select
+
+    client, csrf = admin_client
+    root_a = tmp_path / "reader_a"
+    root_b = tmp_path / "reader_b"
+    root_a.mkdir()
+    root_b.mkdir()
+    (root_a / "a1.txt").write_bytes(b"A" * 10)
+    (root_a / "a2.txt").write_bytes(b"A" * 20)
+    (root_b / "b1.txt").write_bytes(b"B" * 30)
+    (root_b / "b2.txt").write_bytes(b"B" * 40)
+
+    def update_roots(roots: list[dict[str, str]]):
+        response = client.put(
+            "/api/v1/admin/file-analysis/config",
+            headers=csrf_headers(csrf),
+            json={
+                "roots": roots,
+                "username": "",
+                "password": None,
+                "unused_months": 24,
+                "hash_duplicates": True,
+                "read_office_creators": False,
+                "excludes": [],
+                "timeout_minutes": 60,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    def start_scan(payload: dict) -> str:
+        response = client.post(
+            "/api/v1/file-analysis/scan",
+            headers=csrf_headers(csrf),
+            json=payload,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["id"]
+
+    def wait_scan(scan_id: str):
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            with SessionLocal() as db:
+                row = db.get(FileScan, UUID(scan_id))
+                if row is not None and row.status != "running":
+                    assert row.status == "success", row.error
+                    return row
+            time.sleep(0.2)
+        raise AssertionError("Analyse trop longue dans le test.")
+
+    try:
+        update_roots(
+            [
+                {"label": "Lecteur A", "path": str(root_a)},
+                {"label": "Lecteur B", "path": str(root_b)},
+            ]
+        )
+        first_id = start_scan({"mode": "auto", "root": "Lecteur A"})
+        wait_scan(first_id)
+        second_id = start_scan({"mode": "auto", "root": "Lecteur B"})
+        wait_scan(second_id)
+
+        all_overview = client.get("/api/v1/file-analysis/overview")
+        assert all_overview.status_code == 200, all_overview.text
+        all_body = all_overview.json()
+        assert all_body["latest_scan"]["total_files"] == 4
+        assert {item["label"]: item["files"] for item in all_body["filter_options"]["roots"]} == {
+            "Lecteur A": 2,
+            "Lecteur B": 2,
+        }
+
+        only_a = client.get(
+            "/api/v1/file-analysis/overview",
+            params=[("roots", "Lecteur A")],
+        )
+        assert only_a.status_code == 200, only_a.text
+        a_body = only_a.json()
+        assert a_body["latest_scan"]["id"] == first_id
+        assert a_body["latest_scan"]["total_files"] == 2
+        assert [item["label"] for item in a_body["latest_scan"]["roots"]] == ["Lecteur A"]
+
+        both_files = client.get(
+            "/api/v1/file-analysis/files",
+            params=[("roots", "Lecteur A"), ("roots", "Lecteur B")],
+        )
+        assert both_files.status_code == 200, both_files.text
+        assert {item["root_label"] for item in both_files.json()["rows"]} == {
+            "Lecteur A",
+            "Lecteur B",
+        }
+        a_files = client.get(
+            "/api/v1/file-analysis/files",
+            params=[("roots", "Lecteur A")],
+        )
+        assert {item["name"] for item in a_files.json()["rows"]} == {"a1.txt", "a2.txt"}
+
+        tree_a = client.get(
+            "/api/v1/file-analysis/tree",
+            params=[("roots", "Lecteur A")],
+        )
+        assert [item["label"] for item in tree_a.json()["roots"]] == ["Lecteur A"]
+
+        (root_a / "a3.txt").write_bytes(b"A" * 30)
+        third_id = start_scan({"mode": "auto", "root": "Lecteur A"})
+        third_row = wait_scan(third_id)
+        assert third_row.mode == "incremental"
+        assert third_row.added_files == 1
+        with SessionLocal() as db:
+            counts = dict(
+                db.execute(
+                    select(FileEntry.root_label, func.count()).group_by(
+                        FileEntry.root_label
+                    )
+                ).all()
+            )
+            assert counts == {"Lecteur A": 3, "Lecteur B": 2}
+    finally:
+        update_roots([])
+        with SessionLocal() as db:
+            db.execute(delete(FileEntry))
+            db.execute(delete(FileScan))
+            db.commit()
+
+
 def test_file_analysis_filters_tree_and_exports(admin_client):
     import io
     import json

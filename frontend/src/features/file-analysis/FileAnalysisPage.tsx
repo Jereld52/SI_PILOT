@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CalendarClock,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -49,6 +51,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -183,7 +187,7 @@ export function FileAnalysisPage() {
 
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [rootFilter, setRootFilter] = useState("");
+  const [selectedRoots, setSelectedRoots] = useState<string[]>([]);
   const [folderFilter, setFolderFilter] = useState("");
   const [extensionFilter, setExtensionFilter] = useState("");
   const [creatorFilter, setCreatorFilter] = useState("");
@@ -210,31 +214,31 @@ export function FileAnalysisPage() {
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, rootFilter, folderFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
+  }, [debouncedSearch, selectedRoots, folderFilter, extensionFilter, creatorFilter, unusedOnly, sort]);
 
   const analysisFilters = useMemo(
     () => ({
-      root: rootFilter || undefined,
+      roots: selectedRoots.length ? selectedRoots : undefined,
       folder: folderFilter || undefined,
       extension: extensionFilter || undefined,
       creator: creatorFilter || undefined,
       unused_only: unusedOnly ? "true" : undefined,
       q: debouncedSearch || undefined,
     }),
-    [rootFilter, folderFilter, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
+    [selectedRoots, folderFilter, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
   );
   const treeFilters = useMemo(
     () => ({
-      root: rootFilter || undefined,
+      roots: selectedRoots.length ? selectedRoots : undefined,
       extension: extensionFilter || undefined,
       creator: creatorFilter || undefined,
       unused_only: unusedOnly ? "true" : undefined,
       q: debouncedSearch || undefined,
     }),
-    [rootFilter, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
+    [selectedRoots, extensionFilter, creatorFilter, unusedOnly, debouncedSearch],
   );
   const hasActiveFilters = Boolean(
-    rootFilter || folderFilter || extensionFilter || creatorFilter || unusedOnly || debouncedSearch,
+    selectedRoots.length > 0 || folderFilter || extensionFilter || creatorFilter || unusedOnly || debouncedSearch,
   );
   const exportUrl = (format: "xlsx" | "pdf") =>
     `/api/v1/exports/file-analysis${buildQuery({ ...analysisFilters, format })}`;
@@ -270,6 +274,7 @@ export function FileAnalysisPage() {
 
   const overview = overviewQuery.data;
   const latest = overview?.latest_scan ?? null;
+  const singleRootFilter = selectedRoots.length === 1 ? selectedRoots[0] : "";
   const pageSize = 25;
 
   const filesQuery = useQuery({
@@ -277,7 +282,7 @@ export function FileAnalysisPage() {
       "file-analysis",
       "files",
       debouncedSearch,
-      rootFilter,
+      selectedRoots.join("|"),
       folderFilter,
       extensionFilter,
       creatorFilter,
@@ -289,7 +294,7 @@ export function FileAnalysisPage() {
       apiFetch<FileEntryPage>(
         `/file-analysis/files${buildQuery({
           q: debouncedSearch || undefined,
-          root: rootFilter || undefined,
+          roots: selectedRoots.length ? selectedRoots : undefined,
           folder: folderFilter || undefined,
           extension: extensionFilter || undefined,
           creator: creatorFilter || undefined,
@@ -611,7 +616,7 @@ export function FileAnalysisPage() {
 
           {latest ? (
             <>
-              {latest.mode === "incremental" ? (
+              {latest.mode === "incremental" && latest.previous_scan_id ? (
                 <Card className="panel-sheen border-accent/25 bg-accent/[0.04] p-4">
                   <div className="flex flex-wrap items-start gap-3">
                     <GitCompare className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
@@ -658,7 +663,9 @@ export function FileAnalysisPage() {
                       Les indicateurs, tableaux et exports portent sur la sélection :{" "}
                       <span className="text-foreground">
                         {[
-                          rootFilter ? `lecteur ${rootFilter}` : null,
+                          selectedRoots.length > 0
+                            ? `lecteur(s) ${selectedRoots.join(", ")}`
+                            : null,
                           folderFilter ? `dossier ${folderFilter}` : null,
                           extensionFilter
                             ? `extension ${
@@ -682,7 +689,7 @@ export function FileAnalysisPage() {
                       onClick={() => {
                         setSearch("");
                         setDebouncedSearch("");
-                        setRootFilter("");
+                        setSelectedRoots([]);
                         setFolderFilter("");
                         setExtensionFilter("");
                         setCreatorFilter("");
@@ -1087,10 +1094,10 @@ export function FileAnalysisPage() {
                     <div className="max-h-[520px] overflow-y-auto pr-1">
                       <FolderTree
                         roots={treeQuery.data.roots}
-                        selectedRoot={rootFilter}
+                        selectedRoot={singleRootFilter}
                         selectedFolder={folderFilter}
                         onSelect={(rootLabel, folderPath) => {
-                          setRootFilter(rootLabel);
+                          setSelectedRoots([rootLabel]);
                           setFolderFilter(folderPath);
                           setPage(1);
                         }}
@@ -1114,19 +1121,19 @@ export function FileAnalysisPage() {
                   <Badge tone="neutral">{formatNumber(filesQuery.data?.total ?? latest.total_files)}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-3 pt-0">
-                  {rootFilter || folderFilter ? (
+                  {selectedRoots.length > 0 || folderFilter ? (
                     <div className="flex flex-wrap items-center gap-1 text-[10px] text-muted-2">
                       <button
                         type="button"
                         className="text-accent underline-offset-2 hover:underline"
                         onClick={() => {
-                          setRootFilter("");
+                          setSelectedRoots([]);
                           setFolderFilter("");
                         }}
                       >
                         Tous les fichiers
                       </button>
-                      {rootFilter ? (
+                      {selectedRoots.length > 0 ? (
                         <>
                           <ChevronRight className="h-3 w-3" />
                           <button
@@ -1134,7 +1141,9 @@ export function FileAnalysisPage() {
                             className="text-accent underline-offset-2 hover:underline"
                             onClick={() => setFolderFilter("")}
                           >
-                            {rootFilter}
+                            {selectedRoots.length === 1
+                              ? selectedRoots[0]
+                              : `${selectedRoots.length} lecteurs`}
                           </button>
                         </>
                       ) : null}
@@ -1161,14 +1170,14 @@ export function FileAnalysisPage() {
                             </span>
                           );
                         })}
-                      {canScan && rootFilter ? (
+                      {canScan && singleRootFilter ? (
                         <Button
                           variant="secondary"
                           size="sm"
                           className="ml-auto h-6 px-2 text-[10px]"
                           onClick={() =>
                             openScanDialog({
-                              root: rootFilter,
+                              root: singleRootFilter,
                               folder: folderFilter,
                               mode: "auto",
                             })
@@ -1190,22 +1199,74 @@ export function FileAnalysisPage() {
                         className="pl-8"
                       />
                     </div>
-                    <Select
-                      value={rootFilter}
-                      onChange={(event) => {
-                        setRootFilter(event.target.value);
-                        setFolderFilter("");
-                      }}
-                      aria-label="Filtrer par lecteur"
-                      className="md:w-48"
-                    >
-                      <option value="">Tous les lecteurs</option>
-                      {rootOptions.map((root) => (
-                        <option key={root.label} value={root.label}>
-                          {root.label}
-                        </option>
-                      ))}
-                    </Select>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="secondary"
+                          className="h-9 justify-between gap-2 md:w-56"
+                          aria-label="Filtrer par lecteur"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              {selectedRoots.length === 0
+                                ? "Tous les lecteurs analysés"
+                                : selectedRoots.length === 1
+                                  ? selectedRoots[0]
+                                  : `${selectedRoots.length} lecteurs sélectionnés`}
+                            </span>
+                          </span>
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-64">
+                        <DropdownMenuLabel>Lecteurs analysés</DropdownMenuLabel>
+                        <DropdownMenuItem
+                          onSelect={(event) => {
+                            event.preventDefault();
+                            setSelectedRoots([]);
+                            setFolderFilter("");
+                          }}
+                        >
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-soft">
+                            {selectedRoots.length === 0 ? (
+                              <Check className="h-3 w-3 text-accent" />
+                            ) : null}
+                          </span>
+                          <span className="flex-1">Tous les lecteurs analysés</span>
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        {rootOptions.length === 0 ? (
+                          <DropdownMenuItem disabled>Aucun lecteur analysé</DropdownMenuItem>
+                        ) : (
+                          rootOptions.map((root) => {
+                            const checked = selectedRoots.includes(root.label);
+                            return (
+                              <DropdownMenuItem
+                                key={root.label}
+                                onSelect={(event) => {
+                                  event.preventDefault();
+                                  setSelectedRoots((current) =>
+                                    checked
+                                      ? current.filter((item) => item !== root.label)
+                                      : [...current, root.label],
+                                  );
+                                  setFolderFilter("");
+                                }}
+                              >
+                                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-soft">
+                                  {checked ? <Check className="h-3 w-3 text-accent" /> : null}
+                                </span>
+                                <span className="flex-1 truncate">{root.label}</span>
+                                <span className="text-[10px] tabular-nums text-muted-2">
+                                  {formatNumber(root.files)}
+                                </span>
+                              </DropdownMenuItem>
+                            );
+                          })
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <Select
                       value={extensionFilter}
                       onChange={(event) => setExtensionFilter(event.target.value)}
