@@ -382,13 +382,13 @@ export function AdminFileAnalysisCard() {
 
         <div className="rounded-lg border border-border-soft bg-background/30 px-3 py-2 text-[10px] leading-4 text-muted-2">
           L'analyse parcourt les chemins avec le compte indiqué en lecture rapide : taille, dates,
-          empreintes des fichiers de même taille (SHA-256 complet jusqu'à 512 Ko, échantillon
-          début/fin de 32 Ko au-delà pour ne jamais bloquer sur les gros fichiers) et, uniquement
-          si l'option est activée, auteurs Office des documents jusqu'à 20 Mo. Elle s'exécute en
-          tâche de fond côté serveur même si vous quittez la page. Le délai s'applique seulement
-          lorsqu'aucune progression n'est enregistrée. Une analyse réussie remplace la
-          photographie précédente ; en cas d'échec ou pendant une nouvelle analyse, la dernière
-          analyse réussie reste conservée et consultable.
+          empreintes des fichiers de même taille calculées en parallèle (SHA-256 complet jusqu'à
+          256 Ko, échantillon début/fin de 16 Ko au-delà pour ne jamais bloquer sur les gros
+          fichiers) et, uniquement si l'option est activée, auteurs Office des documents jusqu'à
+          20 Mo. Elle s'exécute en tâche de fond côté serveur même si vous quittez la page. Le
+          délai s'applique seulement lorsqu'aucune progression n'est enregistrée. Une analyse
+          réussie remplace la photographie précédente ; en cas d'échec ou pendant une nouvelle
+          analyse, la dernière analyse réussie reste conservée et consultable.
         </div>
       </CardContent>
     </Card>

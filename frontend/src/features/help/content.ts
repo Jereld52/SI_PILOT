@@ -1403,7 +1403,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       ]),
       list([
         "Volumétrie : espace total, nombre de fichiers, évolution à chaque analyse réussie.",
-        "Doublons : groupes de fichiers au contenu identique (empreinte SHA-256 pour les fichiers jusqu'à 512 Ko, échantillon rapide début/fin pour les gros fichiers) et espace récupérable.",
+        "Doublons : groupes de fichiers au contenu identique (empreinte SHA-256 pour les fichiers jusqu'à 256 Ko, échantillon rapide début/fin pour les gros fichiers, calcul en parallèle) et espace récupérable.",
         "Fichiers inactifs : aucun changement depuis le nombre de mois configuré.",
         "Auteurs : créateurs issus des métadonnées Office (Word, Excel, PowerPoint) ; lecture optionnelle et plus lente, désactivée par défaut pour une analyse rapide.",
         "Arborescence des dossiers : taille, part en pourcentage, dépliage et navigation par clic pour filtrer les fichiers et les tableaux.",

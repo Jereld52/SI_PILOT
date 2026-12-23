@@ -115,8 +115,8 @@ se configurent depuis l'administration.
   suivantes comparent et réutilisent créateurs/empreintes des fichiers inchangés (nouveaux,
   modifiés, supprimés), la dernière analyse réussie reste consultable pendant une nouvelle analyse
   ou après un échec, et les erreurs comme l'historique restent affichées. Lecture rapide : auteurs
-  Office (option désactivée par défaut), empreinte SHA-256 complète jusqu'à 512 Ko puis échantillon
-  début/fin pour les gros fichiers.
+  Office (option désactivée par défaut), empreinte SHA-256 complète jusqu'à 256 Ko puis échantillon
+  début/fin calculé en parallèle pour les gros fichiers.
 - Supervision globale : plans multiples de site, bâtiment, étage ou baie avec image de fond
   téléversée, équipements représentés et positionnés par glisser-déposer, dépendances, filtres,
   criticité et état des contrôles.

@@ -21,8 +21,8 @@ $doHash = ($env:SIPSCAN_HASH -ne "0")
 $doCreators = ($env:SIPSCAN_OFFICE_CREATORS -eq "1")
 $officeExtensions = @(".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".doc", ".xls", ".ppt")
 $officeMaxBytes = [long](20MB)
-$hashFullMaxBytes = [long](512KB)
-$hashSampleBytes = [long](32KB)
+$hashFullMaxBytes = [long](256KB)
+$hashSampleBytes = [long](16KB)
 $parsed = 0
 if ($env:SIPSCAN_OFFICE_MAX_MB -and [int]::TryParse($env:SIPSCAN_OFFICE_MAX_MB, [ref]$parsed) -and $parsed -gt 0) {
     $officeMaxBytes = [long]$parsed * 1MB
@@ -197,6 +197,139 @@ function Format-Iso([datetime]$Value) {
     return $Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 }
 
+$hasherAvailable = $false
+try {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+public static class SiPilotQuickHasher
+{
+    private static long _done = 0;
+    private static string _current = "";
+    private static DateTime _lastProgress = DateTime.MinValue;
+    private static readonly object ProgressLock = new object();
+    private static string _progressFile = "";
+    private static string _progressRoot = "";
+    private static int _rootIndex = 0;
+    private static int _rootsTotal = 0;
+
+    private static string JsonEscape(string value)
+    {
+        if (value == null) return "";
+        return value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", " ").Replace("\n", " ");
+    }
+
+    private static void WriteProgress(bool force)
+    {
+        if (string.IsNullOrEmpty(_progressFile)) return;
+        DateTime now = DateTime.UtcNow;
+        if (!force && (now - _lastProgress).TotalMilliseconds < 700) return;
+        lock (ProgressLock)
+        {
+            if (!force && (DateTime.UtcNow - _lastProgress).TotalMilliseconds < 700) return;
+            _lastProgress = DateTime.UtcNow;
+            try
+            {
+                string payload = "{\"root\":\"" + JsonEscape(_progressRoot) + "\",\"root_index\":" + _rootIndex +
+                    ",\"roots_total\":" + _rootsTotal + ",\"phase\":\"empreintes\",\"files\":" + Interlocked.Read(ref _done) +
+                    ",\"current\":\"" + JsonEscape(_current) + "\"}";
+                string temp = _progressFile + ".tmp";
+                File.WriteAllText(temp, payload, new UTF8Encoding(false));
+                if (File.Exists(_progressFile)) File.Delete(_progressFile);
+                File.Move(temp, _progressFile);
+            }
+            catch { }
+        }
+    }
+
+    private static void ReadExact(Stream stream, byte[] buffer, int count)
+    {
+        int offset = 0;
+        while (offset < count)
+        {
+            int read = stream.Read(buffer, offset, count - offset);
+            if (read <= 0) break;
+            offset += read;
+        }
+    }
+
+    private static string Fingerprint(string path, long size, long fullLimit, int sampleBytes)
+    {
+        try
+        {
+            using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.None))
+            {
+                using (SHA256 sha = SHA256.Create())
+                {
+                    if (size <= fullLimit)
+                    {
+                        byte[] hash = sha.ComputeHash(stream);
+                        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                    }
+                    int sample = (int)Math.Min((long)sampleBytes, size);
+                    byte[] first = new byte[sample];
+                    ReadExact(stream, first, sample);
+                    stream.Seek(Math.Max(0L, size - sample), SeekOrigin.Begin);
+                    byte[] last = new byte[sample];
+                    ReadExact(stream, last, sample);
+                    byte[] sizeBytes = Encoding.UTF8.GetBytes(size.ToString() + "|");
+                    byte[] combined = new byte[sizeBytes.Length + first.Length + last.Length];
+                    Buffer.BlockCopy(sizeBytes, 0, combined, 0, sizeBytes.Length);
+                    Buffer.BlockCopy(first, 0, combined, sizeBytes.Length, first.Length);
+                    Buffer.BlockCopy(last, 0, combined, sizeBytes.Length + first.Length, last.Length);
+                    byte[] hash = sha.ComputeHash(combined);
+                    return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                }
+            }
+        }
+        catch { return null; }
+    }
+
+    public static string[] Compute(string[] paths, string[] logicalPaths, long[] sizes, long fullLimit, int sampleBytes, int threads, string progressFile, string progressRoot, int rootIndex, int rootsTotal)
+    {
+        _progressFile = progressFile ?? "";
+        _progressRoot = progressRoot ?? "";
+        _rootIndex = rootIndex;
+        _rootsTotal = rootsTotal;
+        _done = 0;
+        _current = "";
+        _lastProgress = DateTime.MinValue;
+        string[] results = new string[paths.Length];
+        ParallelOptions options = new ParallelOptions();
+        options.MaxDegreeOfParallelism = Math.Max(1, threads);
+        Parallel.For(0, paths.Length, options, delegate(int i)
+        {
+            _current = paths[i];
+            string digest = Fingerprint(paths[i], sizes[i], fullLimit, sampleBytes);
+            if (digest != null)
+            {
+                results[i] = "{\"type\":\"hash\",\"path\":\"" + JsonEscape(logicalPaths[i]) + "\",\"hash\":\"" + digest + "\"}";
+            }
+            Interlocked.Increment(ref _done);
+            WriteProgress(false);
+        });
+        WriteProgress(true);
+        List<string> output = new List<string>();
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (results[i] != null) output.Add(results[i]);
+        }
+        return output.ToArray();
+    }
+}
+'@
+    $hasherAvailable = $true
+}
+catch {
+    $hasherAvailable = $false
+}
+
 try {
     $totalRoots = $roots.Count
     $rootIndex = 0
@@ -358,25 +491,52 @@ try {
                 }
                 if ($hashTotal -gt 0) {
                     Write-ProgressState $label $rootIndex $totalRoots "empreintes" 0 -Force
-                    $hashed = 0
-                    $lastProgress = [datetime]::UtcNow
+                    $hashPaths = New-Object System.Collections.Generic.List[string]
+                    $hashLogicalPaths = New-Object System.Collections.Generic.List[string]
+                    $hashSizes = New-Object System.Collections.Generic.List[long]
                     foreach ($group in $groups) {
                         $groupSize = [long]$group.size
                         foreach ($fullPath in $group.paths) {
+                            $hashPaths.Add([string]$fullPath)
+                            $hashSizes.Add($groupSize)
+                            try {
+                                $relative = ([string]$fullPath).Substring($prefix.Length).TrimStart('\')
+                                if ($folderPrefix) { $relative = Join-Path $folderPrefix $relative }
+                                $hashLogicalPaths.Add([string](Join-Path $rootPath $relative))
+                            }
+                            catch {
+                                $hashLogicalPaths.Add([string]$fullPath)
+                            }
+                        }
+                    }
+                    if ($hasherAvailable) {
+                        $hashThreads = 8
+                        $parsedThreads = 0
+                        if ($env:SIPSCAN_HASH_THREADS -and [int]::TryParse($env:SIPSCAN_HASH_THREADS, [ref]$parsedThreads) -and $parsedThreads -gt 0) {
+                            $hashThreads = [Math]::Min(16, $parsedThreads)
+                        }
+                        $hashLines = [SiPilotQuickHasher]::Compute(
+                            $hashPaths.ToArray(), $hashLogicalPaths.ToArray(), $hashSizes.ToArray(),
+                            $hashFullMaxBytes, [int]$hashSampleBytes, $hashThreads,
+                            $ProgressFile, $label, $rootIndex, $totalRoots
+                        )
+                        foreach ($hashLine in $hashLines) { $writer.WriteLine($hashLine) }
+                        $hashed = $hashTotal
+                    }
+                    else {
+                        $hashed = 0
+                        $lastProgress = [datetime]::UtcNow
+                        for ($index = 0; $index -lt $hashPaths.Count; $index++) {
                             $hashed += 1
-                            $script:currentPath = [string]$fullPath
-                            $digest = Get-FileFingerprint ([string]$fullPath) $groupSize
+                            $fullPath = $hashPaths[$index]
+                            $script:currentPath = $fullPath
+                            $digest = Get-FileFingerprint $fullPath $hashSizes[$index]
                             if ($digest) {
-                                try {
-                                    $relative = ([string]$fullPath).Substring($prefix.Length).TrimStart('\')
-                                    if ($folderPrefix) { $relative = Join-Path $folderPrefix $relative }
-                                    Write-Line @{
-                                        type = "hash";
-                                        path = (Join-Path $rootPath $relative);
-                                        hash = $digest
-                                    }
+                                Write-Line @{
+                                    type = "hash";
+                                    path = $hashLogicalPaths[$index];
+                                    hash = $digest
                                 }
-                                catch { }
                             }
                             $now = [datetime]::UtcNow
                             if (($hashed % 10) -eq 0 -or ($now - $lastProgress).TotalSeconds -ge 1) {
