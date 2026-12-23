@@ -1410,7 +1410,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Explorateur : recherche, filtres par lecteur, dossier, extension et créateur, tri et pagination.",
         "L'analyse s'exécute en tâche de fond côté serveur même si vous quittez la page ; la progression (phase, fichiers parcourus ou empreintes, chemin courant) est enregistrée.",
         "Périmètre au lancement : analyse globale de tous les lecteurs ou limitée à un lecteur et un dossier précis (avec ses sous-dossiers), pour ne pas parcourir tout le stockage.",
-        "Chaque lecteur analysé est conservé séparément : le filtre « Lecteurs analysés » permet de n'en afficher qu'un ou d'en sélectionner plusieurs (indicateurs, arborescence, explorateur et exports suivent la sélection).",
+        "Chaque lecteur analysé est conservé séparément : les cases à cocher « Lecteurs analysés » en haut de la page permettent d'afficher un ou plusieurs lecteurs (indicateurs, arborescence, explorateur et exports suivent la sélection).",
         "Comparaison : après une première analyse, les fichiers inchangés réutilisent leur créateur et leur empreinte ; seuls les nouveaux ou modifiés sont analysés et les écarts (nouveaux, modifiés, supprimés) sont affichés.",
         "Le délai configuré s'applique lorsqu'aucune progression n'est enregistrée (fichiers parcourus, empreintes ou changement de dossier) ; en cas d'échec, l'erreur et l'historique restent affichés.",
         "Les filtres (lecteur, dossier, extension, créateur, inactifs, recherche) s'appliquent aux indicateurs, tableaux et à l'export.",

@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CalendarClock,
-  Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -51,8 +49,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -655,6 +651,72 @@ export function FileAnalysisPage() {
                 </Card>
               ) : null}
 
+              {rootOptions.length > 0 ? (
+                <Card className="panel-sheen border-primary/20 p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="mr-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                        Périmètre
+                      </p>
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <HardDrive className="h-3.5 w-3.5 text-accent" />
+                        Lecteurs analysés
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRoots([]);
+                        setFolderFilter("");
+                      }}
+                      className={cn(
+                        "rounded-full border px-3 py-1.5 text-xs transition",
+                        selectedRoots.length === 0
+                          ? "border-accent bg-accent/15 font-medium text-foreground"
+                          : "border-border-soft bg-background/40 text-muted hover:border-accent/40 hover:text-foreground",
+                      )}
+                    >
+                      Tous ({formatNumber(rootOptions.reduce((sum, root) => sum + root.files, 0))})
+                    </button>
+                    {rootOptions.map((root) => {
+                      const checked = selectedRoots.includes(root.label);
+                      return (
+                        <label
+                          key={root.label}
+                          className={cn(
+                            "flex cursor-pointer select-none items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition",
+                            checked
+                              ? "border-accent bg-accent/15 text-foreground"
+                              : "border-border-soft bg-background/40 text-muted hover:border-accent/40 hover:text-foreground",
+                          )}
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onChange={() => {
+                              setSelectedRoots((current) =>
+                                checked
+                                  ? current.filter((item) => item !== root.label)
+                                  : [...current, root.label],
+                              );
+                              setFolderFilter("");
+                            }}
+                          />
+                          <span>{root.label}</span>
+                          <span className="text-[10px] tabular-nums text-muted-2">
+                            {formatNumber(root.files)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-[10px] text-muted-2">
+                    Cochez un ou plusieurs lecteurs pour filtrer toute la page ; laissez tout
+                    décoché pour afficher tous les lecteurs analysés. Les indicateurs, tableaux,
+                    arborescence et exports suivent cette sélection.
+                  </p>
+                </Card>
+              ) : null}
+
               {hasActiveFilters ? (
                 <Card className="border-warning/30 bg-warning/[0.06] p-3">
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
@@ -1189,7 +1251,7 @@ export function FileAnalysisPage() {
                       ) : null}
                     </div>
                   ) : null}
-                  <div className="grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto]">
+                  <div className="grid gap-2 md:grid-cols-[1fr_auto_auto_auto]">
                     <div className="relative">
                       <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-2" />
                       <Input
@@ -1199,74 +1261,6 @@ export function FileAnalysisPage() {
                         className="pl-8"
                       />
                     </div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="secondary"
-                          className="h-9 justify-between gap-2 md:w-56"
-                          aria-label="Filtrer par lecteur"
-                        >
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">
-                              {selectedRoots.length === 0
-                                ? "Tous les lecteurs analysés"
-                                : selectedRoots.length === 1
-                                  ? selectedRoots[0]
-                                  : `${selectedRoots.length} lecteurs sélectionnés`}
-                            </span>
-                          </span>
-                          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" className="w-64">
-                        <DropdownMenuLabel>Lecteurs analysés</DropdownMenuLabel>
-                        <DropdownMenuItem
-                          onSelect={(event) => {
-                            event.preventDefault();
-                            setSelectedRoots([]);
-                            setFolderFilter("");
-                          }}
-                        >
-                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-soft">
-                            {selectedRoots.length === 0 ? (
-                              <Check className="h-3 w-3 text-accent" />
-                            ) : null}
-                          </span>
-                          <span className="flex-1">Tous les lecteurs analysés</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        {rootOptions.length === 0 ? (
-                          <DropdownMenuItem disabled>Aucun lecteur analysé</DropdownMenuItem>
-                        ) : (
-                          rootOptions.map((root) => {
-                            const checked = selectedRoots.includes(root.label);
-                            return (
-                              <DropdownMenuItem
-                                key={root.label}
-                                onSelect={(event) => {
-                                  event.preventDefault();
-                                  setSelectedRoots((current) =>
-                                    checked
-                                      ? current.filter((item) => item !== root.label)
-                                      : [...current, root.label],
-                                  );
-                                  setFolderFilter("");
-                                }}
-                              >
-                                <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border border-border-soft">
-                                  {checked ? <Check className="h-3 w-3 text-accent" /> : null}
-                                </span>
-                                <span className="flex-1 truncate">{root.label}</span>
-                                <span className="text-[10px] tabular-nums text-muted-2">
-                                  {formatNumber(root.files)}
-                                </span>
-                              </DropdownMenuItem>
-                            );
-                          })
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
                     <Select
                       value={extensionFilter}
                       onChange={(event) => setExtensionFilter(event.target.value)}
