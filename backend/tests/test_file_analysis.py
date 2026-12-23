@@ -136,6 +136,50 @@ def test_tree_from_folders_aggregates_children():
     assert paie.size == 50
 
 
+def test_parse_scan_output_merges_streamed_hashes(tmp_path):
+    import json
+
+    from app.services import file_analysis_service as service
+
+    output = tmp_path / "out.jsonl"
+    lines = [
+        {
+            "type": "file",
+            "root_label": "SOCLE",
+            "root_path": "K:\\",
+            "path": "K:\\Docs\\a.docx",
+            "folder": "Docs",
+            "name": "a.docx",
+            "extension": "docx",
+            "size": 10,
+            "modified_at": "2026-12-23T08:00:00Z",
+            "created_at": "2026-12-23T08:00:00Z",
+            "accessed_at": "2026-12-23T08:00:00Z",
+            "creator": None,
+            "hash": None,
+        },
+        {"type": "hash", "path": "K:\\Docs\\a.docx", "hash": "abc123"},
+        {
+            "type": "root",
+            "label": "SOCLE",
+            "path": "K:\\",
+            "ok": True,
+            "files": 1,
+            "error": None,
+        },
+        {"type": "done"},
+    ]
+    output.write_text(
+        "\n".join(json.dumps(line, ensure_ascii=False) for line in lines),
+        encoding="utf-8",
+    )
+    roots, files, done = service._parse_scan_output(output)
+    assert done is True
+    assert len(roots) == 1 and roots[0].ok is True
+    assert len(files) == 1
+    assert files[0]["hash"] == "abc123"
+
+
 def test_file_analysis_filters_tree_and_exports(admin_client):
     import io
     import json

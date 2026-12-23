@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   ArrowUpCircle,
   CalendarClock,
   ChevronRight,
@@ -295,6 +296,13 @@ export function FileAnalysisPage() {
   const elapsedSeconds = runningScan
     ? Math.max(0, Math.floor((now.getTime() - new Date(runningScan.started_at).getTime()) / 1000))
     : 0;
+  const runningProgressLabel =
+    runningScan?.progress_phase === "empreintes"
+      ? "empreinte(s) calculée(s)"
+      : "fichier(s) parcouru(s)";
+  const lastAttempt = overview?.scans[0] ?? null;
+  const lastFailedAttempt =
+    !runningScan && lastAttempt?.status === "error" ? lastAttempt : null;
   const unusedCutoff = latest ? monthsAgoIso(overview?.unused_threshold_months ?? 24) : null;
   const totalPages = Math.max(1, Math.ceil((filesQuery.data?.total ?? 0) / pageSize));
   const evolutionMax = (overview?.evolution ?? []).reduce(
@@ -401,11 +409,66 @@ export function FileAnalysisPage() {
                     {runningScan.progress_root
                       ? `Chemin : ${runningScan.progress_root} · `
                       : ""}
-                    {formatNumber(runningScan.progress_files)} fichier(s) parcouru(s) ·{" "}
+                    {formatNumber(runningScan.progress_files)} {runningProgressLabel} ·{" "}
                     {formatNumber(elapsedSeconds)} s
+                  </p>
+                  <p className="mt-1 text-[10px] text-muted-2">
+                    L'analyse s'exécute côté serveur : vous pouvez quitter cette page, elle continue
+                    et les résultats seront enregistrés.
+                    {latest
+                      ? " La dernière analyse enregistrée reste affichée ci-dessous."
+                      : ""}
                   </p>
                 </div>
                 <Badge tone="warning">En cours</Badge>
+              </div>
+            </Card>
+          ) : null}
+
+          {lastFailedAttempt ? (
+            <Card
+              className={cn(
+                "p-4",
+                latest
+                  ? "border-warning/30 bg-warning/[0.06]"
+                  : "border-danger/30 bg-danger/[0.06]",
+              )}
+            >
+              <div className="flex flex-wrap items-start gap-3">
+                <AlertTriangle
+                  className={cn(
+                    "mt-0.5 h-4 w-4 shrink-0",
+                    latest ? "text-warning" : "text-danger",
+                  )}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground">
+                    {latest
+                      ? "La dernière tentative d'analyse a échoué"
+                      : "Aucune analyse n'a encore abouti"}
+                  </p>
+                  <p className="mt-0.5 break-words text-[11px] text-muted">
+                    {formatDateTime(lastFailedAttempt.started_at)} ·{" "}
+                    {lastFailedAttempt.error ?? "Erreur inconnue."}
+                  </p>
+                  <p className="mt-1 text-[10px] text-muted-2">
+                    {latest
+                      ? `La dernière analyse réussie du ${formatDateTime(
+                          latest.finished_at ?? latest.started_at,
+                        )} reste enregistrée et consultable ci-dessous.`
+                      : "Vérifiez l'accès aux chemins et le délai sans progression dans l'administration, puis relancez l'analyse."}
+                  </p>
+                </div>
+                {canScan ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={starting}
+                    onClick={() => void startScan()}
+                  >
+                    Relancer l'analyse
+                  </Button>
+                ) : null}
               </div>
             </Card>
           ) : null}
@@ -414,11 +477,17 @@ export function FileAnalysisPage() {
             <Card>
               <EmptyState
                 icon={FolderSearch}
-                title="Aucune analyse pour le moment"
+                title={
+                  lastFailedAttempt
+                    ? "Aucune analyse réussie pour le moment"
+                    : "Aucune analyse pour le moment"
+                }
                 description={
-                  canConfigure
-                    ? "Renseignez les chemins à analyser et le compte Active Directory dans l'administration, puis lancez une première analyse."
-                    : "Les chemins et le compte d'analyse sont configurés dans l'administration. Contactez un administrateur pour lancer la première analyse."
+                  lastFailedAttempt
+                    ? "La dernière tentative n'a pas abouti. Les analyses réussies seront conservées ici pour être consultées, filtrées et exportées, même après avoir quitté la page."
+                    : canConfigure
+                      ? "Renseignez les chemins à analyser et le compte Active Directory dans l'administration, puis lancez une première analyse."
+                      : "Les chemins et le compte d'analyse sont configurés dans l'administration. Contactez un administrateur pour lancer la première analyse."
                 }
               />
               {canConfigure ? (
@@ -524,7 +593,7 @@ export function FileAnalysisPage() {
                 <Card className="p-4">
                   <p className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-2">
                     <CalendarClock className="h-3 w-3" />
-                    Dernière analyse
+                    Dernière analyse enregistrée
                   </p>
                   <p className="mt-1 text-sm font-semibold text-foreground">
                     {formatDateTime(latest.finished_at ?? latest.started_at)}
@@ -1116,67 +1185,82 @@ export function FileAnalysisPage() {
                   ) : null}
                 </CardContent>
               </Card>
-
-              <Card className="panel-sheen border-primary/20">
-                <CardHeader className="pb-2">
-                  <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
-                      Historique
-                    </p>
-                    <h2 className="text-sm font-semibold text-foreground">Dernières analyses</h2>
-                  </div>
-                </CardHeader>
-                <CardContent className="pt-0">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Date</TableHead>
-                        <TableHead>Statut</TableHead>
-                        <TableHead className="text-right">Fichiers</TableHead>
-                        <TableHead className="text-right">Espace</TableHead>
-                        <TableHead className="text-right">Doublons</TableHead>
-                        <TableHead>Durée</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {overview.scans.slice(0, 8).map((scan) => {
-                        const status = SCAN_STATUS[scan.status] ?? {
-                          label: scan.status,
-                          tone: "neutral" as const,
-                        };
-                        return (
-                          <TableRow key={scan.id}>
-                            <TableCell className="text-[11px] text-muted">
-                              {formatDateTime(scan.started_at)}
-                            </TableCell>
-                            <TableCell>
-                              <Badge tone={status.tone}>{status.label}</Badge>
-                              {scan.error ? (
-                                <span className="mt-0.5 block max-w-72 truncate text-[10px] text-danger" title={scan.error}>
-                                  {scan.error}
-                                </span>
-                              ) : null}
-                            </TableCell>
-                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
-                              {formatNumber(scan.total_files)}
-                            </TableCell>
-                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
-                              {formatBytes(scan.total_size)}
-                            </TableCell>
-                            <TableCell className="text-right text-[11px] tabular-nums text-muted">
-                              {scan.duplicate_groups ? formatBytes(scan.duplicate_waste_size) : "—"}
-                            </TableCell>
-                            <TableCell className="text-[11px] text-muted">
-                              {scan.duration_seconds != null ? `${scan.duration_seconds} s` : "—"}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
             </>
+          ) : null}
+
+          {overview.scans.length > 0 ? (
+            <Card className="panel-sheen border-primary/20">
+              <CardHeader className="pb-2">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-accent">
+                    Historique
+                  </p>
+                  <h2 className="text-sm font-semibold text-foreground">Dernières analyses</h2>
+                  <p className="mt-1 text-[10px] text-muted">
+                    Les analyses réussies sont conservées (dernière photographie consultable
+                    ci-dessus) ; les échecs et interruptions restent visibles ici.
+                  </p>
+                </div>
+              </CardHeader>
+              <CardContent className="overflow-x-auto pt-0">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Statut</TableHead>
+                      <TableHead className="text-right">Fichiers</TableHead>
+                      <TableHead className="text-right">Espace</TableHead>
+                      <TableHead className="text-right">Doublons</TableHead>
+                      <TableHead>Durée</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {overview.scans.slice(0, 8).map((scan) => {
+                      const status = SCAN_STATUS[scan.status] ?? {
+                        label: scan.status,
+                        tone: "neutral" as const,
+                      };
+                      return (
+                        <TableRow key={scan.id}>
+                          <TableCell className="text-[11px] text-muted">
+                            {formatDateTime(scan.started_at)}
+                          </TableCell>
+                          <TableCell>
+                            <Badge tone={status.tone}>{status.label}</Badge>
+                            {scan.status === "running" && scan.progress_phase ? (
+                              <span className="mt-0.5 block text-[10px] text-muted-2">
+                                {PHASE_LABELS[scan.progress_phase] ?? scan.progress_phase} ·{" "}
+                                {formatNumber(scan.progress_files)}
+                              </span>
+                            ) : null}
+                            {scan.error ? (
+                              <span
+                                className="mt-0.5 block max-w-72 whitespace-normal text-[10px] text-danger"
+                                title={scan.error}
+                              >
+                                {scan.error}
+                              </span>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                            {formatNumber(scan.total_files)}
+                          </TableCell>
+                          <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                            {formatBytes(scan.total_size)}
+                          </TableCell>
+                          <TableCell className="text-right text-[11px] tabular-nums text-muted">
+                            {scan.duplicate_groups ? formatBytes(scan.duplicate_waste_size) : "—"}
+                          </TableCell>
+                          <TableCell className="text-[11px] text-muted">
+                            {scan.duration_seconds != null ? `${scan.duration_seconds} s` : "—"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
           ) : null}
         </>
       )}

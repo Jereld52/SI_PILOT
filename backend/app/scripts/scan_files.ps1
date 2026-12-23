@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$RootsJson,
     [Parameter(Mandatory = $true)][string]$Output,
     [string]$ProgressFile = "",
@@ -20,19 +20,31 @@ $doHash = ($env:SIPSCAN_HASH -ne "0")
 $officeExtensions = @(".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".doc", ".xls", ".ppt")
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $writer = New-Object System.IO.StreamWriter($Output, $false, $utf8)
+$script:lastProgressAt = [datetime]::MinValue
+$script:lastProgressPhase = ""
+$script:lastProgressRoot = ""
 
 function Write-Line($Object) {
     $writer.WriteLine(($Object | ConvertTo-Json -Compress -Depth 3))
 }
 
-function Write-ProgressState([string]$Root, [int]$Index, [int]$Total, [string]$Phase, [long]$Files) {
+function Write-ProgressState([string]$Root, [int]$Index, [int]$Total, [string]$Phase, [long]$Files, [switch]$Force) {
     if (-not $ProgressFile) { return }
+    $now = [datetime]::UtcNow
+    if (-not $Force -and $Phase -eq $script:lastProgressPhase -and $Root -eq $script:lastProgressRoot -and ($now - $script:lastProgressAt).TotalMilliseconds -lt 1000) {
+        return
+    }
+    $script:lastProgressAt = $now
+    $script:lastProgressPhase = $Phase
+    $script:lastProgressRoot = $Root
     try {
         $payload = @{
             root = $Root; root_index = $Index; roots_total = $Total;
             phase = $Phase; files = $Files
         } | ConvertTo-Json -Compress
-        [System.IO.File]::WriteAllText($ProgressFile, $payload, $utf8)
+        $temp = "$ProgressFile.tmp"
+        [System.IO.File]::WriteAllText($temp, $payload, $utf8)
+        Move-Item -LiteralPath $temp -Destination $ProgressFile -Force
     }
     catch { }
 }
@@ -116,12 +128,13 @@ try {
         $rootPath = [string]$root.path
         $mapping = $null
         $accessPath = $rootPath
-        $entries = New-Object System.Collections.Generic.List[object]
+        $kept = 0
+        $bySize = New-Object 'System.Collections.Generic.Dictionary[long,object]'
         try {
             $mounted = Mount-SharedPath $rootPath
             $mapping = $mounted.Mapping
             $accessPath = $mounted.AccessPath
-            Write-ProgressState $label $rootIndex $totalRoots "connexion" 0
+            Write-ProgressState $label $rootIndex $totalRoots "connexion" 0 -Force
             if (-not (Test-Path -LiteralPath $accessPath)) {
                 throw "Chemin inaccessible : $rootPath"
             }
@@ -132,68 +145,121 @@ try {
                 }
                 continue
             }
-            Write-ProgressState $label $rootIndex $totalRoots "enumeration" 0
-            $files = Get-ChildItem -LiteralPath $accessPath -Recurse -File -Force -ErrorAction SilentlyContinue
-            $count = 0
-            foreach ($file in $files) {
-                $count += 1
-                if (($count % 250) -eq 0) {
-                    Write-ProgressState $label $rootIndex $totalRoots "enumeration" $count
-                }
-                $full = [string]$file.FullName
-                $relative = $full.Substring($accessPath.Length).TrimStart('\')
-                if (-not $relative) { continue }
-                if (Test-Excluded $relative) { continue }
-                $ext = ""
-                if ($file.Extension) { $ext = ([string]$file.Extension).TrimStart('.').ToLowerInvariant() }
-                $creator = $null
-                if ($ext) { $creator = Get-OfficeCreator $full (".$ext") }
-                $folder = ""
-                $parent = Split-Path -Path $relative -Parent
-                if ($parent) { $folder = $parent }
-                $entries.Add([pscustomobject]@{
-                    type = "file"
-                    root_label = $label
-                    root_path = $rootPath
-                    path = (Join-Path $rootPath $relative)
-                    folder = $folder
-                    name = [string]$file.Name
-                    extension = $ext
-                    size = [long]$file.Length
-                    modified_at = (Format-Iso $file.LastWriteTimeUtc)
-                    created_at = (Format-Iso $file.CreationTimeUtc)
-                    accessed_at = (Format-Iso $file.LastAccessTimeUtc)
-                    creator = $creator
-                    hash = $null
-                })
-            }
-
-            if ($doHash -and $entries.Count -gt 0) {
-                $bySize = @($entries | Group-Object -Property size | Where-Object { $_.Count -gt 1 -and [long]$_.Name -gt 0 })
-                $hashTotal = 0
-                foreach ($group in $bySize) { $hashTotal += $group.Count }
-                $hashed = 0
-                foreach ($group in $bySize) {
-                    foreach ($item in $group.Group) {
-                        $hashed += 1
-                        if (($hashed % 25) -eq 0) {
-                            Write-ProgressState $label $rootIndex $totalRoots "empreintes" $hashed
+            Write-ProgressState $label $rootIndex $totalRoots "enumeration" 0 -Force
+            $prefix = $accessPath.TrimEnd('\')
+            $stack = New-Object System.Collections.Generic.Stack[object]
+            $stack.Push([pscustomobject]@{ Full = $accessPath; Rel = "" })
+            $lastProgress = [datetime]::UtcNow
+            while ($stack.Count -gt 0) {
+                $current = $stack.Pop()
+                $fullDir = [string]$current.Full
+                $relDir = [string]$current.Rel
+                try {
+                    $dirInfo = New-Object System.IO.DirectoryInfo($fullDir)
+                    foreach ($entry in $dirInfo.EnumerateFileSystemInfos()) {
+                        if ($entry -is [System.IO.DirectoryInfo]) {
+                            if (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+                            $childRel = if ($relDir) { Join-Path $relDir $entry.Name } else { $entry.Name }
+                            if (Test-Excluded $childRel) { continue }
+                            $stack.Push([pscustomobject]@{ Full = $entry.FullName; Rel = $childRel })
+                            continue
                         }
-                        try {
-                            $relative = ([string]$item.path).Substring($rootPath.Length).TrimStart('\')
-                            $accessFile = Join-Path $accessPath $relative
-                            $digest = (Get-FileHash -LiteralPath $accessFile -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-                            $item.hash = $digest
+                        $fi = [System.IO.FileInfo]$entry
+                        $full = [string]$fi.FullName
+                        $relative = $full.Substring($prefix.Length).TrimStart('\')
+                        if (-not $relative) { continue }
+                        if (Test-Excluded $relative) { continue }
+                        $kept += 1
+                        $ext = ""
+                        if ($fi.Extension) { $ext = ([string]$fi.Extension).TrimStart('.').ToLowerInvariant() }
+                        $creator = $null
+                        if ($ext) { $creator = Get-OfficeCreator $full (".$ext") }
+                        $folder = ""
+                        $parent = Split-Path -Path $relative -Parent
+                        if ($parent) { $folder = $parent }
+                        Write-Line ([pscustomobject]@{
+                            type = "file"
+                            root_label = $label
+                            root_path = $rootPath
+                            path = (Join-Path $rootPath $relative)
+                            folder = $folder
+                            name = [string]$fi.Name
+                            extension = $ext
+                            size = [long]$fi.Length
+                            modified_at = (Format-Iso $fi.LastWriteTimeUtc)
+                            created_at = (Format-Iso $fi.CreationTimeUtc)
+                            accessed_at = (Format-Iso $fi.LastAccessTimeUtc)
+                            creator = $creator
+                            hash = $null
+                        })
+                        $size = [long]$fi.Length
+                        if ($size -gt 0) {
+                            if ($bySize.ContainsKey($size)) {
+                                $existing = $bySize[$size]
+                                if ($existing -is [string]) {
+                                    $list = New-Object System.Collections.Generic.List[string]
+                                    $list.Add([string]$existing)
+                                    $list.Add($full)
+                                    $bySize[$size] = $list
+                                }
+                                else {
+                                    ([System.Collections.Generic.List[string]]$existing).Add($full)
+                                }
+                            }
+                            else {
+                                $bySize[$size] = $full
+                            }
                         }
-                        catch { $item.hash = $null }
+                        $now = [datetime]::UtcNow
+                        if (($kept % 50) -eq 0 -or ($now - $lastProgress).TotalSeconds -ge 1) {
+                            Write-ProgressState $label $rootIndex $totalRoots "enumeration" $kept
+                            $lastProgress = $now
+                        }
                     }
                 }
+                catch {
+                    # Dossier inaccessible ou erreur réseau ponctuelle : on poursuit le parcours.
+                }
+            }
+            Write-ProgressState $label $rootIndex $totalRoots "enumeration" $kept -Force
+
+            if ($doHash) {
+                $groups = @($bySize.Values | Where-Object { $_ -isnot [string] })
+                $hashTotal = 0
+                foreach ($group in $groups) {
+                    $hashTotal += ([System.Collections.Generic.List[string]]$group).Count
+                }
+                if ($hashTotal -gt 0) {
+                    Write-ProgressState $label $rootIndex $totalRoots "empreintes" 0 -Force
+                    $hashed = 0
+                    $lastProgress = [datetime]::UtcNow
+                    foreach ($group in $groups) {
+                        foreach ($fullPath in ([System.Collections.Generic.List[string]]$group)) {
+                            $hashed += 1
+                            try {
+                                $digest = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                                $relative = ([string]$fullPath).Substring($prefix.Length).TrimStart('\')
+                                Write-Line @{
+                                    type = "hash";
+                                    path = (Join-Path $rootPath $relative);
+                                    hash = $digest
+                                }
+                            }
+                            catch { }
+                            $now = [datetime]::UtcNow
+                            if (($hashed % 25) -eq 0 -or ($now - $lastProgress).TotalSeconds -ge 1) {
+                                Write-ProgressState $label $rootIndex $totalRoots "empreintes" $hashed
+                                $lastProgress = $now
+                            }
+                        }
+                    }
+                    Write-ProgressState $label $rootIndex $totalRoots "empreintes" $hashed -Force
+                }
             }
 
-            foreach ($item in $entries) { Write-Line $item }
             Write-Line @{
                 type = "root"; label = $label; path = $rootPath; ok = $true;
-                files = $entries.Count; error = $null
+                files = $kept; error = $null
             }
         }
         catch {

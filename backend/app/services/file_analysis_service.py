@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import calendar
+import contextlib
 import json
 import os
 import shutil
@@ -277,6 +278,7 @@ def _parse_iso(value: Any) -> datetime | None:
 def _parse_scan_output(path: Path) -> tuple[list[FileAnalysisRootStat], list[dict[str, Any]], bool]:
     roots: list[FileAnalysisRootStat] = []
     files: list[dict[str, Any]] = []
+    hashes: dict[str, str] = {}
     done = False
     if not path.exists():
         return roots, files, done
@@ -304,8 +306,20 @@ def _parse_scan_output(path: Path) -> tuple[list[FileAnalysisRootStat], list[dic
                 )
             elif kind == "file":
                 files.append(payload)
+            elif kind == "hash":
+                key = str(payload.get("path") or "").lower()
+                digest = str(payload.get("hash") or "")
+                if key and digest:
+                    hashes[key] = digest
             elif kind == "done":
                 done = True
+    if hashes:
+        for item in files:
+            if item.get("hash"):
+                continue
+            resolved = hashes.get(str(item.get("path") or "").lower())
+            if resolved:
+                item["hash"] = resolved
     return roots, files, done
 
 
@@ -687,11 +701,15 @@ def _run_scan(scan_id: Any) -> None:
             )
             last_progress: tuple[str | None, str | None, int | None] = (None, None, None)
             timeout_seconds = max(60, config.timeout_minutes * 60)
+            last_activity = started
             while process.poll() is None:
-                if time.time() - started > timeout_seconds:
+                if time.time() - last_activity > timeout_seconds:
                     process.kill()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        process.wait(timeout=5)
                     raise ValidationAppError(
-                        f"Analyse interrompue : délai maximal de {config.timeout_minutes} minutes dépassé."
+                        "Analyse interrompue : aucune progression depuis "
+                        f"{config.timeout_minutes} minutes."
                     )
                 try:
                     if os.path.exists(progress_file):
@@ -704,6 +722,7 @@ def _run_scan(scan_id: Any) -> None:
                         )
                         if triple != last_progress:
                             last_progress = triple
+                            last_activity = time.time()
                             scan.progress_phase = triple[0]
                             scan.progress_root = triple[1]
                             scan.progress_files = triple[2]

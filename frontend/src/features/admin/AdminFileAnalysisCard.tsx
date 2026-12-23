@@ -253,7 +253,7 @@ export function AdminFileAnalysisCard() {
             />
           </div>
           <div>
-            <Label htmlFor="file-analysis-timeout">Délai maximal (minutes)</Label>
+            <Label htmlFor="file-analysis-timeout">Délai sans progression (minutes)</Label>
             <Input
               id="file-analysis-timeout"
               type="number"
@@ -263,6 +263,9 @@ export function AdminFileAnalysisCard() {
               onChange={(event) => setTimeoutMinutes(event.target.value)}
               disabled={!canManage}
             />
+            <p className="mt-1 text-[10px] text-muted-2">
+              L'analyse peut durer plus longtemps tant que sa progression avance.
+            </p>
           </div>
           <div className="flex items-end">
             <label className="flex items-center gap-2 rounded-lg border border-border-soft bg-background/40 px-3 py-2 text-[11px] text-muted">
@@ -360,9 +363,11 @@ export function AdminFileAnalysisCard() {
 
         <div className="rounded-lg border border-border-soft bg-background/30 px-3 py-2 text-[10px] leading-4 text-muted-2">
           L'analyse parcourt les chemins avec le compte indiqué, relève la taille, les dates, les
-          auteurs des documents Office et les empreintes SHA-256 des fichiers de même taille. Les
-          résultats remplacent la photographie précédente ; l'historique des totaux est conservé
-          pour la courbe de volumétrie.
+          auteurs des documents Office et les empreintes SHA-256 des fichiers de même taille. Elle
+          s'exécute côté serveur même si vous quittez la page. Le délai s'applique seulement
+          lorsqu'aucune progression n'est enregistrée. Une analyse réussie remplace la photographie
+          précédente ; en cas d'échec ou pendant une nouvelle analyse, la dernière analyse réussie
+          reste conservée et consultable.
         </div>
       </CardContent>
     </Card>

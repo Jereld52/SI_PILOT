@@ -1408,6 +1408,8 @@ export const HELP_ARTICLES: HelpArticle[] = [
         "Auteurs : créateurs issus des métadonnées Office (Word, Excel, PowerPoint).",
         "Arborescence des dossiers : taille, part en pourcentage, dépliage et navigation par clic pour filtrer les fichiers et les tableaux.",
         "Explorateur : recherche, filtres par lecteur, dossier, extension et créateur, tri et pagination.",
+        "L'analyse s'exécute côté serveur même si vous quittez la page ; la progression est visible au retour et la dernière analyse réussie reste conservée pour être consultée, filtrée et exportée.",
+        "Le délai configuré s'applique lorsqu'aucune progression n'est enregistrée (fichiers parcourus ou empreintes) ; en cas d'échec, l'erreur et l'historique restent affichés.",
         "Les filtres (lecteur, dossier, extension, créateur, inactifs, recherche) s'appliquent aux indicateurs, tableaux et à l'export.",
         "Export Excel ou PDF de la vue filtrée : synthèse, arborescence, auteurs, extensions, plus gros fichiers, doublons, fichiers et historique.",
       ]),

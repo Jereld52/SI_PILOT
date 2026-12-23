@@ -110,6 +110,9 @@ se configurent depuis l'administration.
   auteurs des documents Office, arborescence visuelle des dossiers (taille et part en %),
   filtres appliqués aux indicateurs et tableaux (lecteur, dossier, extension, créateur, inactifs,
   recherche), explorateur filtrable, historique des analyses et export Excel/PDF de la vue filtrée.
+  L'analyse s'exécute côté serveur (progression en continu, délai sans progression), la dernière
+  analyse réussie reste consultable pendant une nouvelle analyse ou après un échec, et les erreurs
+  comme l'historique restent affichés.
 - Supervision globale : plans multiples de site, bâtiment, étage ou baie avec image de fond
   téléversée, équipements représentés et positionnés par glisser-déposer, dépendances, filtres,
   criticité et état des contrôles.
