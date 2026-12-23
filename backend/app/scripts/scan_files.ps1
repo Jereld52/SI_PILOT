@@ -269,8 +269,8 @@ public static class SiPilotQuickHasher
                 {
                     if (size <= fullLimit)
                     {
-                        byte[] hash = sha.ComputeHash(stream);
-                        return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                        byte[] fullHash = sha.ComputeHash(stream);
+                        return BitConverter.ToString(fullHash).Replace("-", "").ToLowerInvariant();
                     }
                     int sample = (int)Math.Min((long)sampleBytes, size);
                     byte[] first = new byte[sample];
@@ -283,8 +283,8 @@ public static class SiPilotQuickHasher
                     Buffer.BlockCopy(sizeBytes, 0, combined, 0, sizeBytes.Length);
                     Buffer.BlockCopy(first, 0, combined, sizeBytes.Length, first.Length);
                     Buffer.BlockCopy(last, 0, combined, sizeBytes.Length + first.Length, last.Length);
-                    byte[] hash = sha.ComputeHash(combined);
-                    return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+                    byte[] sampleHash = sha.ComputeHash(combined);
+                    return BitConverter.ToString(sampleHash).Replace("-", "").ToLowerInvariant();
                 }
             }
         }
