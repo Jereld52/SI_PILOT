@@ -990,7 +990,8 @@ export function FileAnalysisPage() {
                       Fichiers en double
                     </h2>
                     <p className="mt-1 text-[10px] text-muted">
-                      Empreintes SHA-256 identiques · {formatNumber(latest.duplicate_groups)} groupe(s) ·{" "}
+                      Empreintes identiques (SHA-256 ou échantillon rapide pour les gros fichiers) ·{" "}
+                      {formatNumber(latest.duplicate_groups)} groupe(s) ·{" "}
                       {formatBytes(latest.duplicate_waste_size)} récupérable(s)
                     </p>
                   </div>

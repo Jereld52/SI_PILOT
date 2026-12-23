@@ -114,7 +114,9 @@ se configurent depuis l'administration.
   périmètre global ou limité à un lecteur/dossier), la première analyse est complète puis les
   suivantes comparent et réutilisent créateurs/empreintes des fichiers inchangés (nouveaux,
   modifiés, supprimés), la dernière analyse réussie reste consultable pendant une nouvelle analyse
-  ou après un échec, et les erreurs comme l'historique restent affichées.
+  ou après un échec, et les erreurs comme l'historique restent affichées. Lecture rapide : auteurs
+  Office jusqu'à 20 Mo, empreinte SHA-256 complète jusqu'à 1 Mo puis échantillon début/fin pour les
+  gros fichiers.
 - Supervision globale : plans multiples de site, bâtiment, étage ou baie avec image de fond
   téléversée, équipements représentés et positionnés par glisser-déposer, dépendances, filtres,
   criticité et état des contrôles.

@@ -19,6 +19,21 @@ if ($env:SIPSCAN_EXCLUDES) {
 }
 $doHash = ($env:SIPSCAN_HASH -ne "0")
 $officeExtensions = @(".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".doc", ".xls", ".ppt")
+$officeMaxBytes = [long](20MB)
+$hashFullMaxBytes = [long](1MB)
+$hashSampleBytes = [long](32KB)
+$parsed = 0
+if ($env:SIPSCAN_OFFICE_MAX_MB -and [int]::TryParse($env:SIPSCAN_OFFICE_MAX_MB, [ref]$parsed) -and $parsed -gt 0) {
+    $officeMaxBytes = [long]$parsed * 1MB
+}
+$parsed = 0
+if ($env:SIPSCAN_HASH_FULL_MAX_MB -and [int]::TryParse($env:SIPSCAN_HASH_FULL_MAX_MB, [ref]$parsed) -and $parsed -gt 0) {
+    $hashFullMaxBytes = [long]$parsed * 1MB
+}
+$parsed = 0
+if ($env:SIPSCAN_HASH_SAMPLE_KB -and [int]::TryParse($env:SIPSCAN_HASH_SAMPLE_KB, [ref]$parsed) -and $parsed -gt 0) {
+    $hashSampleBytes = [long]$parsed * 1KB
+}
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $writer = New-Object System.IO.StreamWriter($Output, $false, $utf8)
 $script:lastProgressAt = [datetime]::MinValue
@@ -104,6 +119,49 @@ function Get-OfficeCreator([string]$Path, [string]$Extension) {
     }
     catch { }
     return $null
+}
+
+function Get-FileFingerprint([string]$Path, [long]$Size) {
+    if ($Size -le $hashFullMaxBytes) {
+        try {
+            return (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        }
+        catch { return $null }
+    }
+    try {
+        $sampleLength = [int][Math]::Min([long]$hashSampleBytes, $Size)
+        $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $first = New-Object byte[] $sampleLength
+            $readFirst = 0
+            while ($readFirst -lt $sampleLength) {
+                $n = $stream.Read($first, $readFirst, $sampleLength - $readFirst)
+                if ($n -le 0) { break }
+                $readFirst += $n
+            }
+            [void]$stream.Seek([Math]::Max([long]0, $Size - $sampleLength), [System.IO.SeekOrigin]::Begin)
+            $last = New-Object byte[] $sampleLength
+            $readLast = 0
+            while ($readLast -lt $sampleLength) {
+                $n = $stream.Read($last, $readLast, $sampleLength - $readLast)
+                if ($n -le 0) { break }
+                $readLast += $n
+            }
+            $sizeBytes = [System.Text.Encoding]::UTF8.GetBytes("$Size|")
+            $combined = New-Object byte[] ($sizeBytes.Length + $readFirst + $readLast)
+            [System.Buffer]::BlockCopy($sizeBytes, 0, $combined, 0, $sizeBytes.Length)
+            if ($readFirst -gt 0) { [System.Buffer]::BlockCopy($first, 0, $combined, $sizeBytes.Length, $readFirst) }
+            if ($readLast -gt 0) { [System.Buffer]::BlockCopy($last, 0, $combined, $sizeBytes.Length + $readFirst, $readLast) }
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $hashBytes = $sha.ComputeHash($combined)
+                return ([System.BitConverter]::ToString($hashBytes).Replace("-", "")).ToLowerInvariant()
+            }
+            finally { $sha.Dispose() }
+        }
+        finally { $stream.Dispose() }
+    }
+    catch { return $null }
 }
 
 function Find-FreeLetter {
@@ -219,7 +277,7 @@ try {
                                 if ($doHash) { $inlineHash = $base.hash }
                             }
                         }
-                        if (-not $reused -and $ext) {
+                        if (-not $reused -and $ext -and $size -le $officeMaxBytes) {
                             $creator = Get-OfficeCreator $full (".$ext")
                         }
                         $folder = ""
@@ -283,38 +341,41 @@ try {
                     if ($sizePresence.ContainsKey($kv.Key)) { $presence = $sizePresence[$kv.Key] }
                     if ($presence -le 1) { continue }
                     $value = $kv.Value
+                    $list = $null
                     if ($value -is [string]) {
                         $list = New-Object System.Collections.Generic.List[string]
                         $list.Add([string]$value)
-                        $groups.Add($list)
-                        $hashTotal += 1
                     }
                     else {
-                        $groups.Add([System.Collections.Generic.List[string]]$value)
-                        $hashTotal += ([System.Collections.Generic.List[string]]$value).Count
+                        $list = [System.Collections.Generic.List[string]]$value
                     }
+                    $groups.Add([pscustomobject]@{ size = [long]$kv.Key; paths = $list })
+                    $hashTotal += $list.Count
                 }
                 if ($hashTotal -gt 0) {
                     Write-ProgressState $label $rootIndex $totalRoots "empreintes" 0 -Force
                     $hashed = 0
                     $lastProgress = [datetime]::UtcNow
                     foreach ($group in $groups) {
-                        foreach ($fullPath in ([System.Collections.Generic.List[string]]$group)) {
+                        $groupSize = [long]$group.size
+                        foreach ($fullPath in $group.paths) {
                             $hashed += 1
                             $script:currentPath = [string]$fullPath
-                            try {
-                                $digest = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-                                $relative = ([string]$fullPath).Substring($prefix.Length).TrimStart('\')
-                                if ($folderPrefix) { $relative = Join-Path $folderPrefix $relative }
-                                Write-Line @{
-                                    type = "hash";
-                                    path = (Join-Path $rootPath $relative);
-                                    hash = $digest
+                            $digest = Get-FileFingerprint ([string]$fullPath) $groupSize
+                            if ($digest) {
+                                try {
+                                    $relative = ([string]$fullPath).Substring($prefix.Length).TrimStart('\')
+                                    if ($folderPrefix) { $relative = Join-Path $folderPrefix $relative }
+                                    Write-Line @{
+                                        type = "hash";
+                                        path = (Join-Path $rootPath $relative);
+                                        hash = $digest
+                                    }
                                 }
+                                catch { }
                             }
-                            catch { }
                             $now = [datetime]::UtcNow
-                            if (($hashed % 25) -eq 0 -or ($now - $lastProgress).TotalSeconds -ge 1) {
+                            if (($hashed % 10) -eq 0 -or ($now - $lastProgress).TotalSeconds -ge 1) {
                                 Write-ProgressState $label $rootIndex $totalRoots "empreintes" $hashed
                                 $lastProgress = $now
                             }

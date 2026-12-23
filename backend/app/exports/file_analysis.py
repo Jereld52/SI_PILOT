@@ -383,7 +383,7 @@ def file_analysis_xlsx(data: FileAnalysisExportData) -> bytes:
         workbook,
         "Doublons",
         [
-            "Empreinte SHA-256",
+            "Empreinte",
             "Copie",
             "Copies",
             "Taille unitaire (octets)",
@@ -661,7 +661,7 @@ def file_analysis_pdf(
             )
     story.extend(
         [
-            heading("Doublons (par empreinte SHA-256)"),
+            heading("Doublons (par empreinte)"),
             make_table(duplicate_rows, [28 * mm, 16 * mm, 22 * mm, 28 * mm, 170 * mm], font_size=6.5)
             if len(duplicate_rows) > 1
             else _empty_table("Aucun doublon détecté."),
