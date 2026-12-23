@@ -180,6 +180,139 @@ def test_parse_scan_output_merges_streamed_hashes(tmp_path):
     assert files[0]["hash"] == "abc123"
 
 
+def test_file_analysis_scope_incremental_comparison(admin_client, csrf_headers, tmp_path):
+    import time
+    from uuid import UUID
+
+    from app.db.session import SessionLocal
+    from app.models.file_analysis import FileEntry, FileScan
+    from sqlalchemy import delete
+
+    client, csrf = admin_client
+    root = tmp_path / "partage"
+    (root / "docs").mkdir(parents=True)
+    (root / "autre").mkdir()
+    (root / "docs" / "a.txt").write_bytes(b"A" * 100)
+    (root / "docs" / "b.txt").write_bytes(b"B" * 100)
+    (root / "autre" / "c.txt").write_bytes(b"C" * 50)
+    scan_ids: list[str] = []
+
+    def update_roots(roots: list[dict[str, str]]):
+        response = client.put(
+            "/api/v1/admin/file-analysis/config",
+            headers=csrf_headers(csrf),
+            json={
+                "roots": roots,
+                "username": "",
+                "password": None,
+                "unused_months": 24,
+                "hash_duplicates": True,
+                "excludes": ["$RECYCLE.BIN", "System Volume Information"],
+                "timeout_minutes": 60,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    def wait_scan(scan_id: str):
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            with SessionLocal() as db:
+                row = db.get(FileScan, UUID(scan_id))
+                if row is not None and row.status != "running":
+                    assert row.status == "success", row.error
+                    return row
+            time.sleep(0.2)
+        raise AssertionError("Analyse trop longue dans le test.")
+
+    try:
+        update_roots([{"label": "QA Root", "path": str(root)}])
+        folders = client.get(
+            "/api/v1/file-analysis/folders", params={"root": "QA Root"}
+        )
+        assert folders.status_code == 200, folders.text
+        assert "docs" in folders.json()["folders"]
+        sub = client.get(
+            "/api/v1/file-analysis/folders",
+            params={"root": "QA Root", "path": "docs"},
+        )
+        assert sub.status_code == 200 and sub.json()["folders"] == []
+        invalid_path = client.get(
+            "/api/v1/file-analysis/folders",
+            params={"root": "QA Root", "path": "../"},
+        )
+        assert invalid_path.status_code == 422
+
+        first = client.post(
+            "/api/v1/file-analysis/scan",
+            headers=csrf_headers(csrf),
+            json={"mode": "auto"},
+        )
+        assert first.status_code == 200, first.text
+        first_id = first.json()["id"]
+        scan_ids.append(first_id)
+        assert first.json()["mode"] == "full"
+        assert first.json()["previous_scan_id"] is None
+        first_row = wait_scan(first_id)
+        assert first_row.total_files == 3
+        assert first_row.total_size == 250
+
+        overview = client.get("/api/v1/file-analysis/overview")
+        assert overview.status_code == 200, overview.text
+        assert overview.json()["filter_options"]["configured_roots"] == [
+            {"label": "QA Root", "path": str(root)}
+        ]
+
+        (root / "docs" / "a.txt").write_bytes(b"Z" * 120)
+        (root / "docs" / "b.txt").unlink()
+        (root / "docs" / "d.txt").write_bytes(b"D" * 100)
+
+        second = client.post(
+            "/api/v1/file-analysis/scan",
+            headers=csrf_headers(csrf),
+            json={"mode": "auto"},
+        )
+        assert second.status_code == 200, second.text
+        second_id = second.json()["id"]
+        scan_ids.append(second_id)
+        assert second.json()["mode"] == "incremental"
+        assert second.json()["previous_scan_id"] == first_id
+        second_row = wait_scan(second_id)
+        assert second_row.previous_scan_id == UUID(first_id)
+        assert second_row.total_files == 3
+        assert second_row.total_size == 270
+        assert second_row.added_files == 1 and second_row.added_size == 100
+        assert second_row.modified_files == 1 and second_row.modified_size == 120
+        assert second_row.deleted_files == 1 and second_row.deleted_size == 100
+
+        third = client.post(
+            "/api/v1/file-analysis/scan",
+            headers=csrf_headers(csrf),
+            json={"mode": "full", "root": "QA Root", "folder": "docs"},
+        )
+        assert third.status_code == 200, third.text
+        third_id = third.json()["id"]
+        scan_ids.append(third_id)
+        assert third.json()["scope_root"] == "QA Root"
+        assert third.json()["scope_folder"] == "docs"
+        third_row = wait_scan(third_id)
+        assert third_row.total_files == 2
+        assert third_row.total_size == 220
+
+        files = client.get("/api/v1/file-analysis/files")
+        assert files.status_code == 200, files.text
+        assert {item["name"] for item in files.json()["rows"]} == {"a.txt", "d.txt"}
+        assert all(item["folder"].startswith("docs") for item in files.json()["rows"])
+        tree = client.get("/api/v1/file-analysis/tree")
+        assert tree.status_code == 200, tree.text
+        assert tree.json()["roots"][0]["children"][0]["path"] == "docs"
+    finally:
+        update_roots([])
+        with SessionLocal() as db:
+            db.execute(delete(FileEntry))
+            db.execute(delete(FileScan))
+            db.commit()
+
+
 def test_file_analysis_filters_tree_and_exports(admin_client):
     import io
     import json

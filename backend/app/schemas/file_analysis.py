@@ -37,6 +37,17 @@ class FileAnalysisConfigUpdate(BaseModel):
     timeout_minutes: int = Field(default=120, ge=1, le=1440)
 
 
+class FileAnalysisScanRequest(BaseModel):
+    mode: str = Field(default="auto", max_length=20)
+    root: str | None = Field(default=None, max_length=180)
+    folder: str | None = Field(default=None, max_length=1000)
+
+
+class FileAnalysisFolderList(BaseModel):
+    path: str = ""
+    folders: list[str] = Field(default_factory=list)
+
+
 class FileAnalysisRootTest(BaseModel):
     label: str
     path: str
@@ -63,7 +74,18 @@ class FileScanRead(BaseModel):
     unused_size: int = 0
     progress_phase: str = ""
     progress_root: str = ""
+    progress_current: str = ""
     progress_files: int = 0
+    mode: str = "full"
+    scope_root: str = ""
+    scope_folder: str = ""
+    previous_scan_id: UUID | None = None
+    added_files: int = 0
+    added_size: int = 0
+    modified_files: int = 0
+    modified_size: int = 0
+    deleted_files: int = 0
+    deleted_size: int = 0
     error: str | None = None
     roots: list[FileAnalysisRootStat] = Field(default_factory=list)
 
@@ -110,6 +132,7 @@ class FileDuplicateGroup(BaseModel):
 
 class FileAnalysisFilterOptions(BaseModel):
     roots: list[FileAnalysisRootStat] = Field(default_factory=list)
+    configured_roots: list[FileAnalysisRoot] = Field(default_factory=list)
     extensions: list[str] = Field(default_factory=list)
     creators: list[str] = Field(default_factory=list)
 

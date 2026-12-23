@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import calendar
 import contextlib
+import fnmatch
 import json
 import os
 import shutil
@@ -27,10 +28,12 @@ from app.schemas.file_analysis import (
     FileAnalysisConfigUpdate,
     FileAnalysisEvolutionPoint,
     FileAnalysisFilterOptions,
+    FileAnalysisFolderList,
     FileAnalysisOverview,
     FileAnalysisRoot,
     FileAnalysisRootStat,
     FileAnalysisRootTest,
+    FileAnalysisScanRequest,
     FileAnalysisStatus,
     FileAnalysisTestResponse,
     FileAnalysisTree,
@@ -138,6 +141,115 @@ def _clean_roots(roots: list[FileAnalysisRoot]) -> list[dict[str, str]]:
     return cleaned
 
 
+def _normalize_scope_folder(value: str | None) -> str:
+    cleaned = (value or "").replace("\\", "/").strip()
+    if not cleaned or cleaned == "/":
+        return ""
+    if cleaned.startswith("/") or (len(cleaned) > 1 and cleaned[1] == ":"):
+        raise ValidationAppError(
+            "Le dossier doit être relatif au lecteur sélectionné."
+        )
+    parts = [part.strip() for part in cleaned.split("/") if part.strip() not in ("", ".")]
+    if any(part == ".." or ":" in part for part in parts):
+        raise ValidationAppError("Dossier relatif invalide.")
+    return "/".join(parts)
+
+
+def _join_root_path(base: str, relative: str) -> str:
+    if not relative:
+        return base
+    sep = "\\" if ("\\" in base or (len(base) > 1 and base[1] == ":")) else "/"
+    return base.rstrip("\\/") + sep + relative.replace("/", sep)
+
+
+def _folder_matches_excludes(name: str, patterns: list[str]) -> bool:
+    lowered = name.lower()
+    return any(fnmatch.fnmatch(lowered, pattern.lower()) for pattern in patterns)
+
+
+def _scope_contains(
+    previous_root: str,
+    previous_folder: str,
+    new_root: str,
+    new_folder: str,
+) -> bool:
+    if not previous_root:
+        return True
+    if previous_root != new_root:
+        return False
+    if not previous_folder:
+        return True
+    return new_folder == previous_folder or new_folder.startswith(
+        f"{previous_folder}/"
+    )
+
+
+def _scope_roots(
+    config: FileAnalysisConfig,
+    root_label: str | None,
+    folder: str | None,
+) -> tuple[list[dict[str, str]], str, str]:
+    relative = _normalize_scope_folder(folder)
+    selected_root: dict[str, str] | None = None
+    if root_label:
+        selected_root = next(
+            (item for item in config.roots if item["label"] == root_label), None
+        )
+        if selected_root is None:
+            raise ValidationAppError("Lecteur sélectionné introuvable.")
+    elif relative:
+        if len(config.roots) == 1:
+            selected_root = config.roots[0]
+        elif not config.roots:
+            raise ValidationAppError("Aucun lecteur n'est configuré.")
+        else:
+            raise ValidationAppError(
+                "Choisissez le lecteur auquel appartient le dossier."
+            )
+    selected = [selected_root] if selected_root else config.roots
+    script_roots: list[dict[str, str]] = []
+    for root in selected:
+        item = {"label": root["label"], "path": root["path"]}
+        if selected_root and relative:
+            item["scan_path"] = _join_root_path(root["path"], relative)
+            item["folder_prefix"] = relative.replace("/", "\\")
+        script_roots.append(item)
+    scope_root = selected_root["label"] if selected_root else ""
+    scope_folder = relative if selected_root else ""
+    return script_roots, scope_root, scope_folder
+
+
+def list_scope_folders(
+    db: Session, *, root_label: str, path: str = ""
+) -> FileAnalysisFolderList:
+    config = get_config(db)
+    root = next((item for item in config.roots if item["label"] == root_label), None)
+    if root is None:
+        raise ValidationAppError("Lecteur introuvable.")
+    relative = _normalize_scope_folder(path)
+    target = _join_root_path(root["path"], relative)
+    if not os.path.isdir(target):
+        raise ValidationAppError("Dossier introuvable ou inaccessible.")
+    names: list[str] = []
+    try:
+        with os.scandir(target) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                if _folder_matches_excludes(entry.name, config.excludes):
+                    continue
+                names.append(entry.name)
+                if len(names) >= 1000:
+                    break
+    except OSError as exc:
+        raise ValidationAppError(f"Dossier inaccessible : {exc}") from exc
+    names.sort(key=lambda value: (value.casefold(), value))
+    return FileAnalysisFolderList(path=relative, folders=names)
+
+
 def get_config(db: Session) -> FileAnalysisConfig:
     encrypted = str(_value(db, "file_analysis.password_encrypted", "") or "")
     stored_roots = _value(db, "file_analysis.roots", [])
@@ -241,7 +353,12 @@ def _scan_env(config: FileAnalysisConfig) -> dict[str, str]:
 
 
 def _powershell_command(
-    roots_file: str, output_file: str, progress_file: str, *, test_only: bool
+    roots_file: str,
+    output_file: str,
+    progress_file: str,
+    *,
+    test_only: bool,
+    baseline_file: str = "",
 ) -> list[str]:
     command = [
         "powershell.exe",
@@ -258,6 +375,8 @@ def _powershell_command(
     ]
     if progress_file:
         command += ["-ProgressFile", progress_file]
+    if baseline_file:
+        command += ["-BaselineFile", baseline_file]
     if test_only:
         command += ["-TestOnly"]
     return command
@@ -505,7 +624,18 @@ def _scan_read(scan: FileScan) -> FileScanRead:
         unused_size=scan.unused_size,
         progress_phase=scan.progress_phase,
         progress_root=scan.progress_root,
+        progress_current=scan.progress_current or "",
         progress_files=scan.progress_files,
+        mode=scan.mode or "full",
+        scope_root=scan.scope_root or "",
+        scope_folder=scan.scope_folder or "",
+        previous_scan_id=scan.previous_scan_id,
+        added_files=scan.added_files or 0,
+        added_size=scan.added_size or 0,
+        modified_files=scan.modified_files or 0,
+        modified_size=scan.modified_size or 0,
+        deleted_files=scan.deleted_files or 0,
+        deleted_size=scan.deleted_size or 0,
         error=scan.error,
         roots=roots,
     )
@@ -609,14 +739,122 @@ def mark_interrupted_scans() -> int:
         return len(scans)
 
 
+def _utc_timestamp(value: datetime | None) -> int | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return int(value.astimezone(UTC).timestamp())
+
+
+def _iso_seconds(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _previous_entries(
+    db: Session,
+    previous_scan_id: Any,
+    *,
+    scope_root: str,
+    scope_folder: str,
+) -> list[Any]:
+    filters = _entry_filters(
+        db,
+        previous_scan_id,
+        root=scope_root or None,
+        folder=scope_folder or None,
+    )
+    return list(
+        db.execute(
+            select(
+                FileEntry.path,
+                FileEntry.size,
+                FileEntry.file_modified_at,
+                FileEntry.creator,
+                FileEntry.hash,
+            ).where(*filters)
+        ).all()
+    )
+
+
+def _baseline_field(value: Any) -> str:
+    return str(value or "").replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+
+def _write_baseline(path: str, entries: list[Any]) -> None:
+    with open(path, "w", encoding="utf-8") as handle:
+        for entry in entries:
+            path_value, size, modified, creator, digest = entry
+            handle.write(
+                "\t".join(
+                    [
+                        _baseline_field(path_value),
+                        str(int(size or 0)),
+                        _iso_seconds(modified) or "",
+                        _baseline_field(creator),
+                        _baseline_field(digest),
+                    ]
+                )
+                + "\n"
+            )
+
+
+def _comparison_stats(previous: list[Any], rows: list[dict[str, Any]]) -> dict[str, int]:
+    previous_map = {
+        str(entry[0]).lower(): (
+            int(entry[1] or 0),
+            _utc_timestamp(entry[2]),
+        )
+        for entry in previous
+    }
+    current_map = {
+        str(row["path"]).lower(): (
+            int(row["size"] or 0),
+            _utc_timestamp(row.get("file_modified_at")),
+        )
+        for row in rows
+    }
+    added = [key for key in current_map if key not in previous_map]
+    deleted = [key for key in previous_map if key not in current_map]
+    modified = [
+        key
+        for key, value in current_map.items()
+        if key in previous_map and previous_map[key] != value
+    ]
+    return {
+        "added_files": len(added),
+        "added_size": sum(current_map[key][0] for key in added),
+        "modified_files": len(modified),
+        "modified_size": sum(current_map[key][0] for key in modified),
+        "deleted_files": len(deleted),
+        "deleted_size": sum(previous_map[key][0] for key in deleted),
+    }
+
+
 def start_scan(
-    db: Session, *, actor: User, request: Request | None = None
+    db: Session,
+    *,
+    actor: User,
+    request: Request | None = None,
+    payload: FileAnalysisScanRequest | None = None,
 ) -> FileScanRead:
     config = get_config(db)
     if not config.roots:
         raise ValidationAppError(
             "Ajoutez au moins un chemin à analyser dans Administration → Analyse fichiers."
         )
+    mode = (payload.mode if payload else "auto").strip().lower() or "auto"
+    if mode not in ("auto", "full", "incremental"):
+        raise ValidationAppError("Mode d'analyse invalide.")
+    root_label = (payload.root or "").strip() if payload else ""
+    folder = payload.folder if payload else None
+    script_roots, scope_root, scope_folder = _scope_roots(
+        config, root_label or None, folder
+    )
     now = datetime.now(UTC)
     running = _running_scan(db)
     if running is not None:
@@ -631,13 +869,31 @@ def start_scan(
             db.commit()
         else:
             raise ValidationAppError("Une analyse est déjà en cours.")
+    previous = _latest_scan(db)
+    use_incremental = (
+        mode != "full"
+        and previous is not None
+        and _scope_contains(
+            previous.scope_root or "",
+            previous.scope_folder or "",
+            scope_root,
+            scope_folder,
+        )
+    )
+    previous_scan_id = previous.id if use_incremental and previous else None
+    actual_mode = "incremental" if previous_scan_id else "full"
     scan = FileScan(
         status="running",
         started_at=now,
         progress_phase="starting",
         progress_root="",
+        progress_current="",
         progress_files=0,
-        roots_json=json.dumps(config.roots, ensure_ascii=False),
+        mode=actual_mode,
+        scope_root=scope_root,
+        scope_folder=scope_folder,
+        previous_scan_id=previous_scan_id,
+        roots_json=json.dumps(script_roots, ensure_ascii=False),
         triggered_by_id=actor.id,
     )
     db.add(scan)
@@ -651,7 +907,13 @@ def start_scan(
         entity_type="file_scan",
         entity_id=str(scan.id),
         entity_label="Analyse des fichiers",
-        after={"roots": config.roots},
+        after={
+            "roots": script_roots,
+            "mode": actual_mode,
+            "scope_root": scope_root,
+            "scope_folder": scope_folder,
+            "previous_scan_id": str(previous_scan_id) if previous_scan_id else None,
+        },
         request=request,
     )
     db.commit()
@@ -682,6 +944,17 @@ def _run_scan(scan_id: Any) -> None:
             roots_file = os.path.join(temp_dir, "roots.json")
             output_file = os.path.join(temp_dir, "output.jsonl")
             progress_file = os.path.join(temp_dir, "progress.json")
+            baseline_file = ""
+            previous_entries: list[Any] = []
+            if scan.previous_scan_id:
+                baseline_file = os.path.join(temp_dir, "baseline.jsonl")
+                previous_entries = _previous_entries(
+                    db,
+                    scan.previous_scan_id,
+                    scope_root=scan.scope_root or "",
+                    scope_folder=scan.scope_folder or "",
+                )
+                _write_baseline(baseline_file, previous_entries)
             with open(roots_file, "w", encoding="utf-8") as handle:
                 json.dump(roots, handle, ensure_ascii=False)
 
@@ -690,7 +963,13 @@ def _run_scan(scan_id: Any) -> None:
                 creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             started = time.time()
             process = subprocess.Popen(
-                _powershell_command(roots_file, output_file, progress_file, test_only=False),
+                _powershell_command(
+                    roots_file,
+                    output_file,
+                    progress_file,
+                    test_only=False,
+                    baseline_file=baseline_file,
+                ),
                 env=_scan_env(config),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -699,7 +978,7 @@ def _run_scan(scan_id: Any) -> None:
                 errors="replace",
                 creationflags=creationflags,
             )
-            last_progress: tuple[str | None, str | None, int | None] = (None, None, None)
+            last_progress: tuple[str, str, str, int] | None = None
             timeout_seconds = max(60, config.timeout_minutes * 60)
             last_activity = started
             while process.poll() is None:
@@ -707,9 +986,15 @@ def _run_scan(scan_id: Any) -> None:
                     process.kill()
                     with contextlib.suppress(subprocess.TimeoutExpired):
                         process.wait(timeout=5)
+                    detail = ""
+                    if last_progress:
+                        detail = (
+                            f" (phase {last_progress[0]}, {last_progress[3]} élément(s), "
+                            f"{last_progress[2] or last_progress[1]})"
+                        )
                     raise ValidationAppError(
                         "Analyse interrompue : aucune progression depuis "
-                        f"{config.timeout_minutes} minutes."
+                        f"{config.timeout_minutes} minutes{detail}."
                     )
                 try:
                     if os.path.exists(progress_file):
@@ -718,6 +1003,7 @@ def _run_scan(scan_id: Any) -> None:
                         triple = (
                             str(progress.get("phase") or "enumeration"),
                             str(progress.get("root") or ""),
+                            str(progress.get("current") or ""),
                             int(progress.get("files") or 0),
                         )
                         if triple != last_progress:
@@ -725,7 +1011,8 @@ def _run_scan(scan_id: Any) -> None:
                             last_activity = time.time()
                             scan.progress_phase = triple[0]
                             scan.progress_root = triple[1]
-                            scan.progress_files = triple[2]
+                            scan.progress_current = triple[2]
+                            scan.progress_files = triple[3]
                             db.commit()
                 except (OSError, ValueError, json.JSONDecodeError):
                     pass
@@ -747,6 +1034,18 @@ def _run_scan(scan_id: Any) -> None:
             now = datetime.now(UTC)
             rows = _entry_rows(scan_id, files, now=now)
             stats = _compute_stats(rows, config.unused_months, now)
+            comparison = (
+                _comparison_stats(previous_entries, rows)
+                if scan.previous_scan_id
+                else {
+                    "added_files": 0,
+                    "added_size": 0,
+                    "modified_files": 0,
+                    "modified_size": 0,
+                    "deleted_files": 0,
+                    "deleted_size": 0,
+                }
+            )
             for row in rows:
                 row["scan_id"] = scan_id
 
@@ -768,7 +1067,14 @@ def _run_scan(scan_id: Any) -> None:
             scan.duplicate_waste_size = stats["duplicate_waste_size"]
             scan.unused_files = stats["unused_files"]
             scan.unused_size = stats["unused_size"]
+            scan.added_files = comparison["added_files"]
+            scan.added_size = comparison["added_size"]
+            scan.modified_files = comparison["modified_files"]
+            scan.modified_size = comparison["modified_size"]
+            scan.deleted_files = comparison["deleted_files"]
+            scan.deleted_size = comparison["deleted_size"]
             scan.progress_phase = "done"
+            scan.progress_current = ""
             scan.progress_files = stats["total_files"]
             scan.error = None
             db.commit()
@@ -927,10 +1233,12 @@ def get_overview(
         )
         for scan in reversed(history)
     ]
+    configured_roots = [FileAnalysisRoot(**item) for item in config.roots]
     overview = FileAnalysisOverview(
         latest_scan=_scan_read(latest) if latest else None,
         running_scan=_scan_read(running) if running else None,
         evolution=evolution,
+        filter_options=FileAnalysisFilterOptions(configured_roots=configured_roots),
         unused_threshold_months=config.unused_months,
         scans=[_scan_read(scan) for scan in scans],
     )
@@ -941,6 +1249,7 @@ def get_overview(
     base_filters: list[Any] = [FileEntry.scan_id == latest.id]
     overview.filter_options = FileAnalysisFilterOptions(
         roots=scan_read.roots,
+        configured_roots=configured_roots,
         extensions=[
             str(row[0])
             for row in db.execute(

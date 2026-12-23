@@ -7,7 +7,9 @@ from app.models.auth import User
 from app.schemas.file_analysis import (
     FileAnalysisConfigRead,
     FileAnalysisConfigUpdate,
+    FileAnalysisFolderList,
     FileAnalysisOverview,
+    FileAnalysisScanRequest,
     FileAnalysisStatus,
     FileAnalysisTestResponse,
     FileAnalysisTree,
@@ -56,10 +58,23 @@ def status(
 @router.post("/scan", response_model=FileScanRead)
 def start_scan(
     request: Request,
+    payload: FileAnalysisScanRequest | None = None,
     actor: User = Depends(require_permission("infrastructure.update")),
     db: Session = Depends(get_db),
 ) -> FileScanRead:
-    return file_analysis_service.start_scan(db, actor=actor, request=request)
+    return file_analysis_service.start_scan(
+        db, actor=actor, request=request, payload=payload
+    )
+
+
+@router.get("/folders", response_model=FileAnalysisFolderList)
+def folders(
+    root: str = Query(..., max_length=180),
+    path: str = Query("", max_length=1000),
+    _: User = Depends(require_permission("infrastructure.read")),
+    db: Session = Depends(get_db),
+) -> FileAnalysisFolderList:
+    return file_analysis_service.list_scope_folders(db, root_label=root, path=path)
 
 
 @router.get("/files", response_model=FileEntryPage)

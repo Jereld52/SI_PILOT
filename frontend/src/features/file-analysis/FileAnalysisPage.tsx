@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpCircle,
   CalendarClock,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
@@ -10,7 +11,9 @@ import {
   FileSpreadsheet,
   FileText,
   Files,
+  FolderOpen,
   FolderSearch,
+  GitCompare,
   HardDrive,
   RefreshCw,
   Search,
@@ -34,6 +37,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -60,6 +71,7 @@ import { ApiError, apiFetch, buildQuery } from "@/lib/api";
 import { cn, formatDate, formatDateTime, formatNumber } from "@/lib/utils";
 import { useNow } from "@/lib/useNow";
 import type {
+  FileAnalysisFolderList,
   FileAnalysisOverview,
   FileAnalysisStatus,
   FileAnalysisTree,
@@ -103,6 +115,28 @@ function monthsAgoIso(months: number): string {
 
 function shortPath(path: string): string {
   return path.length > 110 ? `…${path.slice(-107)}` : path;
+}
+
+function formatScanScope(scan: { scope_root?: string; scope_folder?: string }): string {
+  if (!scan.scope_root) return "Tous les lecteurs";
+  return scan.scope_folder
+    ? `${scan.scope_root} / ${scan.scope_folder}`
+    : scan.scope_root;
+}
+
+function formatScanMode(mode: string | undefined): string {
+  if (mode === "incremental") return "Comparaison";
+  return "Analyse complète";
+}
+
+function joinRelativeFolder(base: string, name: string): string {
+  return base ? `${base.replace(/\/+$/, "")}/${name}` : name;
+}
+
+function parentRelativeFolder(value: string): string {
+  const parts = value.replace(/\\/g, "/").split("/").filter(Boolean);
+  parts.pop();
+  return parts.join("/");
 }
 
 function BarsList({
@@ -158,6 +192,16 @@ export function FileAnalysisPage() {
   const [page, setPage] = useState(1);
   const [starting, setStarting] = useState(false);
   const [showAllDuplicates, setShowAllDuplicates] = useState(false);
+  const [scanDialogOpen, setScanDialogOpen] = useState(false);
+  const [scanMode, setScanMode] = useState<"auto" | "full">("auto");
+  const [scanRoot, setScanRoot] = useState("");
+  const [scanFolder, setScanFolder] = useState("");
+  const [debouncedScanFolder, setDebouncedScanFolder] = useState("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedScanFolder(scanFolder.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [scanFolder]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 350);
@@ -268,11 +312,33 @@ export function FileAnalysisPage() {
     enabled: showAllDuplicates && Boolean(latest),
   });
 
+  const openScanDialog = (prefill?: {
+    root?: string;
+    folder?: string;
+    mode?: "auto" | "full";
+  }) => {
+    setScanRoot(prefill?.root ?? "");
+    setScanFolder(prefill?.folder ?? "");
+    setDebouncedScanFolder(prefill?.folder ?? "");
+    setScanMode(prefill?.mode ?? "auto");
+    setScanDialogOpen(true);
+  };
+
   const startScan = async () => {
     setStarting(true);
     try {
-      await apiFetch("/file-analysis/scan", { method: "POST" });
-      toast.success("Analyse lancée. Les résultats s'afficheront à la fin du parcours.");
+      await apiFetch("/file-analysis/scan", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: scanMode,
+          root: scanRoot || null,
+          folder: scanRoot ? scanFolder.trim() || null : null,
+        }),
+      });
+      setScanDialogOpen(false);
+      toast.success(
+        "Analyse lancée en tâche de fond. Vous pouvez quitter la page : la progression continue côté serveur.",
+      );
       void statusQuery.refetch();
       void overviewQuery.refetch();
     } catch (error) {
@@ -283,6 +349,21 @@ export function FileAnalysisPage() {
       setStarting(false);
     }
   };
+
+  const configuredRoots = overview?.filter_options?.configured_roots ?? [];
+  const folderListQuery = useQuery({
+    queryKey: ["file-analysis", "folders", scanRoot, debouncedScanFolder],
+    queryFn: () =>
+      apiFetch<FileAnalysisFolderList>(
+        `/file-analysis/folders${buildQuery({
+          root: scanRoot,
+          path: debouncedScanFolder || undefined,
+        })}`,
+      ),
+    enabled: scanDialogOpen && Boolean(scanRoot),
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
 
   const duplicateGroups = useMemo(
     () => (showAllDuplicates ? extraDuplicatesQuery.data ?? overview?.duplicate_groups ?? [] : overview?.duplicate_groups ?? []),
@@ -358,7 +439,12 @@ export function FileAnalysisPage() {
         </DropdownMenu>
       ) : null}
       {canScan ? (
-        <Button size="sm" loading={starting || Boolean(runningScan)} onClick={() => void startScan()}>
+        <Button
+          size="sm"
+          loading={starting}
+          disabled={Boolean(runningScan)}
+          onClick={() => openScanDialog()}
+        >
           <FolderSearch className="h-3.5 w-3.5" />
           {runningScan ? "Analyse en cours…" : "Analyser maintenant"}
         </Button>
@@ -407,14 +493,23 @@ export function FileAnalysisPage() {
                   </p>
                   <p className="mt-0.5 text-[11px] text-muted">
                     {runningScan.progress_root
-                      ? `Chemin : ${runningScan.progress_root} · `
+                      ? `Lecteur : ${runningScan.progress_root} · `
                       : ""}
                     {formatNumber(runningScan.progress_files)} {runningProgressLabel} ·{" "}
                     {formatNumber(elapsedSeconds)} s
                   </p>
+                  {runningScan.progress_current ? (
+                    <p
+                      className="mt-0.5 truncate font-mono text-[10px] text-muted-2"
+                      title={runningScan.progress_current}
+                    >
+                      {shortPath(runningScan.progress_current)}
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-[10px] text-muted-2">
-                    L'analyse s'exécute côté serveur : vous pouvez quitter cette page, elle continue
-                    et les résultats seront enregistrés.
+                    Périmètre : {formatScanScope(runningScan)} · {formatScanMode(runningScan.mode)}.
+                    L'analyse s'exécute en tâche de fond côté serveur : vous pouvez quitter cette
+                    page, elle continue et les résultats seront enregistrés.
                     {latest
                       ? " La dernière analyse enregistrée reste affichée ci-dessous."
                       : ""}
@@ -447,8 +542,12 @@ export function FileAnalysisPage() {
                       ? "La dernière tentative d'analyse a échoué"
                       : "Aucune analyse n'a encore abouti"}
                   </p>
-                  <p className="mt-0.5 break-words text-[11px] text-muted">
+                  <p className="mt-0.5 text-[11px] text-muted">
                     {formatDateTime(lastFailedAttempt.started_at)} ·{" "}
+                    {formatScanScope(lastFailedAttempt)} ·{" "}
+                    {formatScanMode(lastFailedAttempt.mode)}
+                  </p>
+                  <p className="mt-0.5 break-words text-[11px] text-danger">
                     {lastFailedAttempt.error ?? "Erreur inconnue."}
                   </p>
                   <p className="mt-1 text-[10px] text-muted-2">
@@ -456,7 +555,7 @@ export function FileAnalysisPage() {
                       ? `La dernière analyse réussie du ${formatDateTime(
                           latest.finished_at ?? latest.started_at,
                         )} reste enregistrée et consultable ci-dessous.`
-                      : "Vérifiez l'accès aux chemins et le délai sans progression dans l'administration, puis relancez l'analyse."}
+                      : "Choisissez un dossier précis ou laissez l'analyse complète se poursuivre en tâche de fond ; le délai ne coupe plus une analyse qui progresse."}
                   </p>
                 </div>
                 {canScan ? (
@@ -464,7 +563,13 @@ export function FileAnalysisPage() {
                     variant="secondary"
                     size="sm"
                     loading={starting}
-                    onClick={() => void startScan()}
+                    onClick={() =>
+                      openScanDialog({
+                        root: lastFailedAttempt.scope_root || "",
+                        folder: lastFailedAttempt.scope_folder || "",
+                        mode: lastFailedAttempt.mode === "full" ? "full" : "auto",
+                      })
+                    }
                   >
                     Relancer l'analyse
                   </Button>
@@ -506,6 +611,45 @@ export function FileAnalysisPage() {
 
           {latest ? (
             <>
+              {latest.mode === "incremental" ? (
+                <Card className="panel-sheen border-accent/25 bg-accent/[0.04] p-4">
+                  <div className="flex flex-wrap items-start gap-3">
+                    <GitCompare className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-foreground">
+                        Comparaison avec l'analyse précédente
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-muted">
+                        Analyse du {formatDateTime(latest.finished_at ?? latest.started_at)} ·
+                        périmètre {formatScanScope(latest)} · auteurs et empreintes des fichiers
+                        inchangés réutilisés.
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
+                        <Badge tone={latest.added_files ? "success" : "neutral"}>
+                          + {formatNumber(latest.added_files)} nouveau(x) ·{" "}
+                          {formatBytes(latest.added_size)}
+                        </Badge>
+                        <Badge tone={latest.modified_files ? "warning" : "neutral"}>
+                          ~ {formatNumber(latest.modified_files)} modifié(s) ·{" "}
+                          {formatBytes(latest.modified_size)}
+                        </Badge>
+                        <Badge tone={latest.deleted_files ? "danger" : "neutral"}>
+                          − {formatNumber(latest.deleted_files)} supprimé(s) ·{" "}
+                          {formatBytes(latest.deleted_size)}
+                        </Badge>
+                      </div>
+                      {latest.added_files === 0 &&
+                      latest.modified_files === 0 &&
+                      latest.deleted_files === 0 ? (
+                        <p className="mt-1.5 text-[10px] text-success">
+                          Aucun changement détecté depuis l'analyse précédente.
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                </Card>
+              ) : null}
+
               {hasActiveFilters ? (
                 <Card className="border-warning/30 bg-warning/[0.06] p-3">
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
@@ -599,7 +743,13 @@ export function FileAnalysisPage() {
                     {formatDateTime(latest.finished_at ?? latest.started_at)}
                   </p>
                   <p className="mt-0.5 text-[10px] text-muted-2">
-                    Durée {latest.duration_seconds ?? 0} s
+                    Durée {latest.duration_seconds ?? 0} s · {formatScanMode(latest.mode)}
+                  </p>
+                  <p
+                    className="mt-0.5 truncate text-[10px] text-muted-2"
+                    title={formatScanScope(latest)}
+                  >
+                    {formatScanScope(latest)}
                   </p>
                 </Card>
               </div>
@@ -1010,6 +1160,23 @@ export function FileAnalysisPage() {
                             </span>
                           );
                         })}
+                      {canScan && rootFilter ? (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="ml-auto h-6 px-2 text-[10px]"
+                          onClick={() =>
+                            openScanDialog({
+                              root: rootFilter,
+                              folder: folderFilter,
+                              mode: "auto",
+                            })
+                          }
+                        >
+                          <FolderSearch className="h-3 w-3" />
+                          {folderFilter ? "Analyser ce dossier" : "Analyser ce lecteur"}
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                   <div className="grid gap-2 md:grid-cols-[1fr_auto_auto_auto_auto]">
@@ -1227,6 +1394,16 @@ export function FileAnalysisPage() {
                           </TableCell>
                           <TableCell>
                             <Badge tone={status.tone}>{status.label}</Badge>
+                            <span className="mt-0.5 block text-[10px] text-muted-2">
+                              {formatScanMode(scan.mode)} · {formatScanScope(scan)}
+                            </span>
+                            {scan.mode === "incremental" && scan.status === "success" ? (
+                              <span className="mt-0.5 block text-[10px] text-muted">
+                                +{formatNumber(scan.added_files)} ~
+                                {formatNumber(scan.modified_files)} −
+                                {formatNumber(scan.deleted_files)}
+                              </span>
+                            ) : null}
                             {scan.status === "running" && scan.progress_phase ? (
                               <span className="mt-0.5 block text-[10px] text-muted-2">
                                 {PHASE_LABELS[scan.progress_phase] ?? scan.progress_phase} ·{" "}
@@ -1264,6 +1441,142 @@ export function FileAnalysisPage() {
           ) : null}
         </>
       )}
+
+      <Dialog
+        open={scanDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !starting) setScanDialogOpen(false);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Lancer une analyse des fichiers</DialogTitle>
+            <DialogDescription>
+              Choisissez un périmètre global ou un dossier précis. L'analyse s'exécute en tâche de
+              fond côté serveur : vous pouvez quitter la page, elle continue et la progression est
+              enregistrée.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground" htmlFor="scan-root">
+                Périmètre
+              </label>
+              <Select
+                id="scan-root"
+                value={scanRoot}
+                onChange={(event) => {
+                  setScanRoot(event.target.value);
+                  setScanFolder("");
+                }}
+              >
+                <option value="">Tous les lecteurs (analyse globale)</option>
+                {configuredRoots.map((root) => (
+                  <option key={root.label} value={root.label}>
+                    {root.label} — {root.path}
+                  </option>
+                ))}
+              </Select>
+              <p className="text-[10px] text-muted-2">
+                L'analyse globale parcourt tous les lecteurs configurés. Pour limiter la durée,
+                sélectionnez un lecteur puis un dossier : seuls ce dossier et ses sous-dossiers
+                seront analysés.
+              </p>
+            </div>
+
+            {scanRoot ? (
+              <div className="space-y-2 rounded-lg border border-border-soft bg-background/40 p-3">
+                <label
+                  className="text-xs font-medium text-foreground"
+                  htmlFor="scan-folder-input"
+                >
+                  Dossier à analyser dans {scanRoot} (facultatif)
+                </label>
+                <Input
+                  id="scan-folder-input"
+                  value={scanFolder}
+                  onChange={(event) => setScanFolder(event.target.value.replace(/\\/g, "/"))}
+                  placeholder="Vide = tout le lecteur, ou ex. 00_ORGANISATION/Dossiers"
+                />
+                <div className="flex items-center gap-2">
+                  {scanFolder ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setScanFolder(parentRelativeFolder(scanFolder))}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Remonter
+                    </Button>
+                  ) : null}
+                  <span className="min-w-0 truncate font-mono text-[10px] text-muted-2">
+                    {scanRoot} / {scanFolder || "(racine)"}
+                  </span>
+                </div>
+                {folderListQuery.isLoading ? (
+                  <Skeleton className="h-12 rounded-lg" />
+                ) : folderListQuery.isError ? (
+                  <p className="text-[10px] text-warning">
+                    Dossier introuvable ou inaccessible. Vérifiez le chemin relatif saisi.
+                  </p>
+                ) : (folderListQuery.data?.folders.length ?? 0) === 0 ? (
+                  <p className="text-[10px] text-muted-2">Aucun sous-dossier.</p>
+                ) : (
+                  <div className="grid max-h-36 gap-1 overflow-y-auto sm:grid-cols-2">
+                    {folderListQuery.data?.folders.map((folder) => (
+                      <button
+                        key={folder}
+                        type="button"
+                        className="flex min-w-0 items-center gap-1.5 rounded-md border border-border-soft bg-background/40 px-2 py-1 text-left text-[11px] text-muted transition hover:border-accent/40 hover:text-foreground"
+                        onClick={() =>
+                          setScanFolder((current) => joinRelativeFolder(current.trim(), folder))
+                        }
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        <span className="truncate">{folder}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-foreground" htmlFor="scan-mode">
+                Mode d'analyse
+              </label>
+              <Select
+                id="scan-mode"
+                value={scanMode}
+                onChange={(event) => setScanMode(event.target.value as "auto" | "full")}
+              >
+                <option value="auto">Auto — comparaison avec la dernière analyse</option>
+                <option value="full">Complète — tout recalculer</option>
+              </Select>
+              <p className="text-[10px] text-muted-2">
+                En mode auto, si une analyse précédente couvre ce périmètre, les fichiers inchangés
+                réutilisent leur créateur et leur empreinte ; seuls les fichiers nouveaux ou
+                modifiés sont analysés et les différences (nouveaux, modifiés, supprimés) sont
+                calculées. La première analyse reste complète.
+              </p>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={starting}
+              onClick={() => setScanDialogOpen(false)}
+            >
+              Annuler
+            </Button>
+            <Button size="sm" loading={starting} onClick={() => void startScan()}>
+              <FolderSearch className="h-3.5 w-3.5" />
+              Lancer l'analyse
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

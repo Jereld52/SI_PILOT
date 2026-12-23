@@ -844,9 +844,25 @@ export interface FileScan {
   unused_size: number;
   progress_phase: string;
   progress_root: string;
+  progress_current: string;
   progress_files: number;
+  mode: string;
+  scope_root: string;
+  scope_folder: string;
+  previous_scan_id: string | null;
+  added_files: number;
+  added_size: number;
+  modified_files: number;
+  modified_size: number;
+  deleted_files: number;
+  deleted_size: number;
   error: string | null;
   roots: FileAnalysisRootStat[];
+}
+
+export interface FileAnalysisFolderList {
+  path: string;
+  folders: string[];
 }
 
 export interface FileEntry {
@@ -886,6 +902,7 @@ export interface FileDuplicateGroup {
 
 export interface FileAnalysisFilterOptions {
   roots: FileAnalysisRootStat[];
+  configured_roots: FileAnalysisRoot[];
   extensions: string[];
   creators: string[];
 }
