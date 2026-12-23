@@ -818,6 +818,7 @@ export interface FileAnalysisConfig {
   password_set: boolean;
   unused_months: number;
   hash_duplicates: boolean;
+  read_office_creators: boolean;
   excludes: string[];
   timeout_minutes: number;
 }

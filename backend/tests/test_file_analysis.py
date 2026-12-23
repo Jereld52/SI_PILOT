@@ -59,6 +59,7 @@ def test_file_analysis_config_is_masked(admin_client, csrf_headers):
             "password": "MotDePasse2026!",
             "unused_months": 18,
             "hash_duplicates": True,
+            "read_office_creators": True,
             "excludes": ["$RECYCLE.BIN", "System Volume Information"],
             "timeout_minutes": 60,
         },
@@ -69,6 +70,7 @@ def test_file_analysis_config_is_masked(admin_client, csrf_headers):
     assert body["username"] == "PNFOR\\svc_scan"
     assert body["password_set"] is True
     assert body["unused_months"] == 18
+    assert body["read_office_creators"] is True
     assert body["timeout_minutes"] == 60
 
     invalid = client.put(
@@ -134,6 +136,40 @@ def test_tree_from_folders_aggregates_children():
     assert rh.percent == 70.0
     paie = next(child for child in rh.children if child.name == "Paie")
     assert paie.size == 50
+
+
+def test_entry_rows_clip_database_column_lengths():
+    from uuid import uuid4
+
+    from app.services import file_analysis_service as service
+
+    now = datetime(2026, 12, 23, tzinfo=UTC)
+    rows = service._entry_rows(
+        uuid4(),
+        [
+            {
+                "path": "K:\\dossier\\fichier." + "x" * 50,
+                "root_label": "L" * 300,
+                "root_path": "P" * 600,
+                "folder": "dossier",
+                "name": "N" * 600,
+                "extension": "E" * 50,
+                "size": 10,
+                "modified_at": "2026-12-23T08:00:00Z",
+                "creator": "C" * 300,
+                "hash": "a" * 100,
+            }
+        ],
+        now=now,
+    )
+    assert len(rows) == 1
+    row = rows[0]
+    assert len(row["root_label"]) == 180
+    assert len(row["root_path"]) == 512
+    assert len(row["name"]) == 500
+    assert len(row["extension"]) == 30
+    assert len(row["creator"]) == 255
+    assert len(row["hash"]) == 64
 
 
 def test_parse_scan_output_merges_streamed_hashes(tmp_path):

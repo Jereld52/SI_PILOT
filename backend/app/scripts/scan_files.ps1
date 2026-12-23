@@ -18,9 +18,10 @@ if ($env:SIPSCAN_EXCLUDES) {
     $excludes = @($env:SIPSCAN_EXCLUDES.Split(';') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 $doHash = ($env:SIPSCAN_HASH -ne "0")
+$doCreators = ($env:SIPSCAN_OFFICE_CREATORS -eq "1")
 $officeExtensions = @(".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".doc", ".xls", ".ppt")
 $officeMaxBytes = [long](20MB)
-$hashFullMaxBytes = [long](1MB)
+$hashFullMaxBytes = [long](512KB)
 $hashSampleBytes = [long](32KB)
 $parsed = 0
 if ($env:SIPSCAN_OFFICE_MAX_MB -and [int]::TryParse($env:SIPSCAN_OFFICE_MAX_MB, [ref]$parsed) -and $parsed -gt 0) {
@@ -262,7 +263,10 @@ try {
                         $kept += 1
                         $script:currentPath = $full
                         $ext = ""
-                        if ($fi.Extension) { $ext = ([string]$fi.Extension).TrimStart('.').ToLowerInvariant() }
+                        if ($fi.Extension) {
+                            $ext = ([string]$fi.Extension).TrimStart('.').ToLowerInvariant()
+                            if ($ext.Length -gt 30) { $ext = $ext.Substring(0, 30) }
+                        }
                         $size = [long]$fi.Length
                         $modifiedIso = Format-Iso $fi.LastWriteTimeUtc
                         $logicalPath = Join-Path $rootPath $relative
@@ -277,7 +281,7 @@ try {
                                 if ($doHash) { $inlineHash = $base.hash }
                             }
                         }
-                        if (-not $reused -and $ext -and $size -le $officeMaxBytes) {
+                        if ($doCreators -and -not $creator -and $ext -and $size -le $officeMaxBytes) {
                             $creator = Get-OfficeCreator $full (".$ext")
                         }
                         $folder = ""

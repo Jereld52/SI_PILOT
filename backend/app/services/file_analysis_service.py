@@ -68,6 +68,7 @@ class FileAnalysisConfig:
     password: str
     unused_months: int
     hash_duplicates: bool
+    read_office_creators: bool
     excludes: list[str]
     timeout_minutes: int
 
@@ -274,6 +275,9 @@ def get_config(db: Session) -> FileAnalysisConfig:
         password=(decrypt_secret(encrypted) or "") if encrypted else "",
         unused_months=int(str(_value(db, "file_analysis.unused_months", 24) or 24)),
         hash_duplicates=bool(_value(db, "file_analysis.hash_duplicates", True)),
+        read_office_creators=bool(
+            _value(db, "file_analysis.read_office_creators", False)
+        ),
         excludes=excludes,
         timeout_minutes=int(str(_value(db, "file_analysis.timeout_minutes", 120) or 120)),
     )
@@ -287,6 +291,7 @@ def get_settings(db: Session) -> FileAnalysisConfigRead:
         password_set=bool(config.password),
         unused_months=config.unused_months,
         hash_duplicates=config.hash_duplicates,
+        read_office_creators=config.read_office_creators,
         excludes=config.excludes,
         timeout_minutes=config.timeout_minutes,
     )
@@ -305,6 +310,11 @@ def update_settings(
     _set_value(db, "file_analysis.username", payload.username.strip())
     _set_value(db, "file_analysis.unused_months", payload.unused_months)
     _set_value(db, "file_analysis.hash_duplicates", payload.hash_duplicates)
+    _set_value(
+        db,
+        "file_analysis.read_office_creators",
+        payload.read_office_creators,
+    )
     _set_value(
         db,
         "file_analysis.excludes",
@@ -333,6 +343,7 @@ def update_settings(
             "username": payload.username.strip(),
             "unused_months": payload.unused_months,
             "hash_duplicates": payload.hash_duplicates,
+            "read_office_creators": payload.read_office_creators,
             "timeout_minutes": payload.timeout_minutes,
             "password_changed": bool(payload.password),
         },
@@ -348,6 +359,7 @@ def _scan_env(config: FileAnalysisConfig) -> dict[str, str]:
     env["SIPSCAN_PASSWORD"] = config.password
     env["SIPSCAN_EXCLUDES"] = ";".join(config.excludes)
     env["SIPSCAN_HASH"] = "1" if config.hash_duplicates else "0"
+    env["SIPSCAN_OFFICE_CREATORS"] = "1" if config.read_office_creators else "0"
     env["PYTHONIOENCODING"] = "utf-8"
     return env
 
@@ -552,6 +564,10 @@ def _compute_stats(
     }
 
 
+def _clip(value: Any, limit: int) -> str:
+    return str(value or "")[:limit]
+
+
 def _entry_rows(
     scan_id: Any,
     files: list[dict[str, Any]],
@@ -572,18 +588,18 @@ def _entry_rows(
             {
                 "id": uuid4(),
                 "scan_id": scan_id,
-                "root_label": str(payload.get("root_label") or ""),
-                "root_path": str(payload.get("root_path") or ""),
+                "root_label": _clip(payload.get("root_label"), 180),
+                "root_path": _clip(payload.get("root_path"), 512),
                 "path": path,
                 "folder": str(payload.get("folder") or ""),
-                "name": str(payload.get("name") or Path(path).name),
-                "extension": str(payload.get("extension") or "").lower(),
+                "name": _clip(payload.get("name") or Path(path).name, 500),
+                "extension": _clip(str(payload.get("extension") or "").lower(), 30),
                 "size": int(payload.get("size") or 0),
                 "file_modified_at": _parse_iso(payload.get("modified_at")),
                 "file_created_at": _parse_iso(payload.get("created_at")),
                 "file_accessed_at": _parse_iso(payload.get("accessed_at")),
-                "creator": str(payload.get("creator") or "") or None,
-                "hash": str(payload.get("hash") or "") or None,
+                "creator": _clip(payload.get("creator"), 255) or None,
+                "hash": _clip(payload.get("hash"), 64) or None,
                 "created_at": now,
                 "updated_at": now,
             }
@@ -1085,7 +1101,8 @@ def _run_scan(scan_id: Any) -> None:
                 if scan is not None and scan.status == "running":
                     scan.status = "error"
                     scan.finished_at = datetime.now(UTC)
-                    scan.error = str(exc)[:1500]
+                    message = str(exc).split("[SQL:", 1)[0].strip()
+                    scan.error = (message or exc.__class__.__name__)[:1500]
                     scan.progress_phase = "error"
                     db.commit()
         except Exception:  # noqa: BLE001

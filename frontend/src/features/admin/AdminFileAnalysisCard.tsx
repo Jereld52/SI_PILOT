@@ -35,6 +35,7 @@ export function AdminFileAnalysisCard() {
   const [password, setPassword] = useState("");
   const [unusedMonths, setUnusedMonths] = useState("24");
   const [hashDuplicates, setHashDuplicates] = useState(true);
+  const [readOfficeCreators, setReadOfficeCreators] = useState(false);
   const [excludes, setExcludes] = useState("");
   const [timeoutMinutes, setTimeoutMinutes] = useState("120");
   const [saving, setSaving] = useState(false);
@@ -56,6 +57,7 @@ export function AdminFileAnalysisCard() {
     setPassword("");
     setUnusedMonths(String(config.unused_months));
     setHashDuplicates(config.hash_duplicates);
+    setReadOfficeCreators(config.read_office_creators ?? false);
     setExcludes(config.excludes.join("\n"));
     setTimeoutMinutes(String(config.timeout_minutes));
     setTestResult(null);
@@ -82,6 +84,7 @@ export function AdminFileAnalysisCard() {
           password: password || null,
           unused_months: Number(unusedMonths) || 24,
           hash_duplicates: hashDuplicates,
+          read_office_creators: readOfficeCreators,
           excludes: excludes
             .split("\n")
             .map((line) => line.trim())
@@ -274,9 +277,25 @@ export function AdminFileAnalysisCard() {
                 onCheckedChange={setHashDuplicates}
                 disabled={!canManage}
               />
-              Détecter les doublons (empreintes)
+              Détecter les doublons (empreintes rapides)
             </label>
           </div>
+        </section>
+
+        <section>
+          <label className="flex items-center gap-2 rounded-lg border border-border-soft bg-background/40 px-3 py-2 text-[11px] text-muted">
+            <Switch
+              checked={readOfficeCreators}
+              onCheckedChange={setReadOfficeCreators}
+              disabled={!canManage}
+            />
+            Lire les auteurs des documents Office (plus lent)
+          </label>
+          <p className="mt-1 text-[10px] text-muted-2">
+            Désactivé par défaut pour une analyse rapide : seul un échantillon rapide des gros
+            fichiers est lu. Activez cette option pour ouvrir les documents Word, Excel et
+            PowerPoint jusqu'à 20 Mo et renseigner leurs auteurs.
+          </p>
         </section>
 
         <section>
@@ -363,12 +382,13 @@ export function AdminFileAnalysisCard() {
 
         <div className="rounded-lg border border-border-soft bg-background/30 px-3 py-2 text-[10px] leading-4 text-muted-2">
           L'analyse parcourt les chemins avec le compte indiqué en lecture rapide : taille, dates,
-          auteurs Office (documents jusqu'à 20 Mo) et empreintes des fichiers de même taille
-          (SHA-256 complet jusqu'à 1 Mo, échantillon début/fin de 32 Ko au-delà pour ne pas bloquer
-          sur les gros fichiers). Elle s'exécute en tâche de fond côté serveur même si vous quittez
-          la page. Le délai s'applique seulement lorsqu'aucune progression n'est enregistrée. Une
-          analyse réussie remplace la photographie précédente ; en cas d'échec ou pendant une
-          nouvelle analyse, la dernière analyse réussie reste conservée et consultable.
+          empreintes des fichiers de même taille (SHA-256 complet jusqu'à 512 Ko, échantillon
+          début/fin de 32 Ko au-delà pour ne jamais bloquer sur les gros fichiers) et, uniquement
+          si l'option est activée, auteurs Office des documents jusqu'à 20 Mo. Elle s'exécute en
+          tâche de fond côté serveur même si vous quittez la page. Le délai s'applique seulement
+          lorsqu'aucune progression n'est enregistrée. Une analyse réussie remplace la
+          photographie précédente ; en cas d'échec ou pendant une nouvelle analyse, la dernière
+          analyse réussie reste conservée et consultable.
         </div>
       </CardContent>
     </Card>

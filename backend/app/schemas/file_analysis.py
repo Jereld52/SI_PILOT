@@ -23,6 +23,7 @@ class FileAnalysisConfigRead(BaseModel):
     password_set: bool = False
     unused_months: int = 24
     hash_duplicates: bool = True
+    read_office_creators: bool = False
     excludes: list[str] = Field(default_factory=list)
     timeout_minutes: int = 120
 
@@ -33,6 +34,7 @@ class FileAnalysisConfigUpdate(BaseModel):
     password: str | None = Field(default=None, max_length=500)
     unused_months: int = Field(default=24, ge=1, le=240)
     hash_duplicates: bool = True
+    read_office_creators: bool = False
     excludes: list[str] = Field(default_factory=list)
     timeout_minutes: int = Field(default=120, ge=1, le=1440)
 
