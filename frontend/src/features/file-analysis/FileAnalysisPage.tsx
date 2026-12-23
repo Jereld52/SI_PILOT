@@ -754,9 +754,9 @@ export function FileAnalysisPage() {
                   </p>
                   <p
                     className="mt-0.5 truncate text-[10px] text-muted-2"
-                    title={formatScanScope(latest)}
+                    title={selectedRoots.length ? selectedRoots.join(", ") : "Tous les lecteurs analysés"}
                   >
-                    {formatScanScope(latest)}
+                    {selectedRoots.length ? selectedRoots.join(", ") : "Tous les lecteurs analysés"}
                   </p>
                 </Card>
               </div>
